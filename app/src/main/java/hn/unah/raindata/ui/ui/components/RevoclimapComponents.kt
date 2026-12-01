@@ -53,7 +53,7 @@ fun InstitutionalHeader(
         // Logo institucional único REVOCLIMAP
         LogoImage(
             drawableRes = hn.unah.raindata.R.drawable.logo_mesa_transparente,
-            contentDescription = "Logo REVOCLIMAP",
+            contentDescription = "Logo CLIMATERRA",
             size = logoSize
         )
 
@@ -62,7 +62,7 @@ fun InstitutionalHeader(
 
             // Nombre de la aplicación
             Text(
-                text = "REVOCLIMAP",
+                text = "CLIMATERRA",
                 fontSize = (32 * appNameSize).sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = RainDataColors.TextoSobreFondo,

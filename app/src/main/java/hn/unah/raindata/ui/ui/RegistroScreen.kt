@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
 fun RegistroScreen(
     authViewModel: AuthViewModel = viewModel(),
     voluntarioViewModel: VoluntarioViewModel = viewModel(),
-    onRegistroExitoso: (String, String) -> Unit = { _, _ -> },
+    onRegistroExitoso: (String, String, String) -> Unit = { _, _, _ -> },
     onNavigateToLogin: () -> Unit = {},
     esPrimerUsuario: Boolean = false
 ) {
@@ -67,8 +67,8 @@ fun RegistroScreen(
     val passwordsCoinciden = password == confirmarPassword && confirmarPassword.isNotEmpty()
     val passwordEsValida = password.length >= 6
     val emailEsValido = email.matches(Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) && !email.endsWith(".")
-    // ✅ NUEVO: Validar que el nombre NO tenga números
-    val nombreEsValido = nombreCompleto.isNotBlank() && !nombreCompleto.any { it.isDigit() }
+    // Validar el nombre con las reglas del formulario de voluntarios
+    val nombreEsValido = nombreCompleto.trim().length in 3..40 && voluntarioViewModel.validarNombre(nombreCompleto.trim()) == null
 
     // 📱 Responsividad
     val configuration = LocalConfiguration.current
@@ -333,7 +333,7 @@ fun RegistroFormPanel(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "El nombre no puede contener números",
+                                text = "El nombre debe tener entre 3 y 40 caracteres, solo letras y espacios",
                                 fontSize = 12.sp,
                                 color = RainDataColors.RojoError,
                                 fontWeight = FontWeight.Medium,
@@ -617,12 +617,12 @@ private fun handleRegistro(
     buttonScale: Animatable<Float, AnimationVector1D>,
     scope: kotlinx.coroutines.CoroutineScope,
     authViewModel: AuthViewModel,
-    onRegistroExitoso: (String, String) -> Unit,
+    onRegistroExitoso: (String, String, String) -> Unit,
     onError: (String) -> Unit
 ) {
     when {
         nombreCompleto.isBlank() -> onError("Por favor ingrese su nombre completo")
-        !nombreEsValido -> onError("El nombre no puede contener números")
+        !nombreEsValido -> onError("El nombre debe tener entre 3 y 40 caracteres, solo letras y espacios")
         !emailEsValido -> onError("Por favor ingrese un email válido")
         !passwordEsValida -> onError("La contraseña debe tener al menos 6 caracteres")
         !passwordsCoinciden -> onError("Las contraseñas no coinciden")
@@ -634,7 +634,7 @@ private fun handleRegistro(
                 authViewModel.registrarUsuario(
                     email = email.trim(),
                     password = password,
-                    onSuccess = { uid -> onRegistroExitoso(uid, email.trim()) },
+                    onSuccess = { uid -> onRegistroExitoso(uid, email.trim(), nombreCompleto.trim()) },
                     onError = { error -> onError(error) }
                 )
             }

@@ -23,7 +23,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import hn.unah.raindata.data.database.entities.Voluntario
 import hn.unah.raindata.viewmodel.VoluntarioViewModel
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import androidx.compose.ui.text.font.FontWeight
 import java.util.*
 import hn.unah.raindata.data.email.EmailService
@@ -91,6 +94,53 @@ class TelefonoVisualTransformation : VisualTransformation {
     }
 }
 
+// La fecha se muestra con guiones, pero la edición trabaja con hasta ocho dígitos.
+private fun formatearFechaNacimiento(digitos: String): String = buildString {
+    digitos.forEachIndexed { index, char ->
+        append(char)
+        if (index == 3 || index == 5) append('-')
+    }
+}
+
+private class FechaNacimientoVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val formatted = formatearFechaNacimiento(raw)
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                offset + (if (offset >= 4) 1 else 0) + (if (offset >= 6) 1 else 0)
+
+            override fun transformedToOriginal(offset: Int): Int =
+                formatted.take(offset).count { it != '-' }.coerceIn(0, raw.length)
+        }
+        return TransformedText(AnnotatedString(formatted), mapping)
+    }
+}
+
+// Si se escribe un mes o día de un solo dígito inequívoco, anteponer cero.
+private fun ajustarFechaNacimientoManual(anterior: String, entrada: String): String {
+    val raw = entrada.filter { it in '0'..'9' }.take(8)
+    return when {
+        raw.length == 5 && anterior.length == 4 && raw.startsWith(anterior) && raw.last() in '2'..'9' ->
+            raw.dropLast(1) + "0" + raw.last()
+        raw.length == 7 && anterior.length == 6 && raw.startsWith(anterior) && raw.last() in '4'..'9' ->
+            raw.dropLast(1) + "0" + raw.last()
+        else -> raw
+    }
+}
+
+private fun validarFechaNacimientoCompleta(fecha: String, viewModel: VoluntarioViewModel): String? {
+    if (fecha.isBlank()) return "La fecha es obligatoria"
+    if (!Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(fecha)) return "Formato: AAAA-MM-DD"
+    return try {
+        val nacimiento = LocalDate.parse(fecha)
+        if (nacimiento.year < 1 || nacimiento.isAfter(LocalDate.now())) "Fecha no válida"
+        else viewModel.validarFechaNacimiento(fecha)
+    } catch (_: DateTimeParseException) {
+        "Fecha no válida"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RegistroVoluntarioScreen(
@@ -149,7 +199,7 @@ fun RegistroVoluntarioScreen(
             }
             VoluntarioViewModel.PrimerUsuarioEstado.ERROR_RED -> {
                 snackbarHostState.showSnackbar(
-                    "No pudimos verificar los usuarios registrados. Revise su conexion e intente de nuevo."
+                    "No pudimos verificar los usuarios registrados. Revise su conexión e intente de nuevo."
                 )
                 // Mantener checkingPrimerUsuario = true para bloquear el formulario
             }
@@ -170,106 +220,39 @@ fun RegistroVoluntarioScreen(
         hn.unah.raindata.data.utils.DepartamentosHonduras.obtenerMunicipios(departamento)
     }
 
-    // Estados de error
-    var errorNombre by remember { mutableStateOf<String?>(null) }
-    var errorDNI by remember { mutableStateOf<String?>(null) }
-    var errorPasaporte by remember { mutableStateOf<String?>(null) } // ✅ NUEVO
-    var errorTelefono by remember { mutableStateOf<String?>(null) }
-    var errorCorreo by remember { mutableStateOf<String?>(null) }
-    var errorDireccion by remember { mutableStateOf<String?>(null) }
-    var errorDepartamento by remember { mutableStateOf<String?>(null) }
-    var errorMunicipio by remember { mutableStateOf<String?>(null) }
-    var errorAldea by remember { mutableStateOf<String?>(null) }
-    var errorCaserio by remember { mutableStateOf<String?>(null) }
-    var errorTipoUsuario by remember { mutableStateOf<String?>(null) }
-    var errorObservaciones by remember { mutableStateOf<String?>(null) }
-    var errorFechaNacimiento by remember { mutableStateOf<String?>(null) } // ✅ NUEVO
-    var errorGenero by remember { mutableStateOf<String?>(null) } // ✅ NUEVO
+    // Validaciones calculadas con los valores actuales del formulario.
+    val errorNombre = viewModel.validarNombre(nombre)
+    val errorDNI = if (tipoDocumento == "DNI") viewModel.validarDNI(dni) else null
+    val errorPasaporte = if (tipoDocumento == "Pasaporte") viewModel.validarPasaporte(pasaporte) else null
+    val errorTelefono = if (telefono.isNotEmpty() && telefono.first() !in "2389") {
+        "Debe empezar con 2, 3, 8 o 9"
+    } else viewModel.validarTelefono(telefono)
+    val errorCorreo = viewModel.validarCorreo(correo)
+    val errorDireccion = viewModel.validarDireccion(direccion)
+    val errorDepartamento = viewModel.validarDepartamento(departamento)
+    val errorMunicipio = viewModel.validarMunicipio(municipio)
+        ?: if (municipio !in municipiosDisponibles) "Seleccione un municipio del departamento" else null
+    val errorAldea = viewModel.validarAldea(aldea)
+    val errorCaserio = viewModel.validarCaserioBarrioColonia(caserioBarrioColonia)
+    val errorTipoUsuario = viewModel.validarTipoUsuario(tipoUsuario, soloAdministrador)
+    val errorObservaciones = viewModel.validarObservaciones(observaciones)
+        ?: if (observaciones.isNotBlank() && observaciones.trim().length < 10) "Mínimo 10 caracteres si desea agregar observaciones" else null
+    val errorFechaNacimiento = validarFechaNacimientoCompleta(fechaNacimiento, viewModel)
+    val errorGenero = viewModel.validarGenero(genero)
 
     val tiposUsuario = listOf("Observador", "Voluntario", "Administrador")
     val generos = listOf("Masculino", "Femenino", "Otro")
 
-    // Si es solo administrador, forzar el valor
     LaunchedEffect(soloAdministrador) {
         if (soloAdministrador && tipoUsuario != "Administrador") {
             viewModel.setTipoUsuarioDraft("Administrador")
         }
     }
 
-    // VALIDACIONES EN TIEMPO REAL
-    LaunchedEffect(nombre) {
-        errorNombre = viewModel.validarNombre(nombre)
-    }
-
-    LaunchedEffect(dni, tipoDocumento) {
-        if (tipoDocumento == "DNI") {
-            val dniFormateado = if (dni.length == 13) {
-                "${dni.substring(0, 4)}-${dni.substring(4, 8)}-${dni.substring(8)}"
-            } else {
-                dni
-            }
-            errorDNI = viewModel.validarDNI(dniFormateado)
-        }
-    }
-
-    // ✅ NUEVO: Validación de pasaporte
-    LaunchedEffect(pasaporte, tipoDocumento) {
-        if (tipoDocumento == "Pasaporte") {
-            errorPasaporte = viewModel.validarPasaporte(pasaporte)
-        }
-    }
-
-    LaunchedEffect(telefono) {
-        val telefonoFormateado = if (telefono.length == 8) {
-            "${telefono.substring(0, 4)}-${telefono.substring(4)}"
-        } else {
-            telefono
-        }
-        errorTelefono = viewModel.validarTelefono(telefonoFormateado)
-    }
-
-    LaunchedEffect(correo) {
-        errorCorreo = viewModel.validarCorreo(correo)
-    }
-
-    LaunchedEffect(direccion) {
-        errorDireccion = viewModel.validarDireccion(direccion)
-    }
-
     LaunchedEffect(departamento) {
-        errorDepartamento = viewModel.validarDepartamento(departamento)
         if (municipio.isNotEmpty() && !municipiosDisponibles.contains(municipio)) {
             viewModel.setMunicipioDraft("")
         }
-    }
-
-    LaunchedEffect(municipio) {
-        errorMunicipio = viewModel.validarMunicipio(municipio)
-    }
-
-    LaunchedEffect(aldea) {
-        errorAldea = viewModel.validarAldea(aldea)
-    }
-
-    LaunchedEffect(caserioBarrioColonia) {
-        errorCaserio = viewModel.validarCaserioBarrioColonia(caserioBarrioColonia)
-    }
-
-    LaunchedEffect(observaciones) {
-        errorObservaciones = viewModel.validarObservaciones(observaciones)
-    }
-
-    LaunchedEffect(tipoUsuario, soloAdministrador) {
-        errorTipoUsuario = viewModel.validarTipoUsuario(tipoUsuario, soloAdministrador)
-    }
-
-    // ✅ NUEVO: Validaciones de fecha de nacimiento y género
-    LaunchedEffect(fechaNacimiento) {
-        errorFechaNacimiento = viewModel.validarFechaNacimiento(fechaNacimiento)
-    }
-
-    LaunchedEffect(genero) {
-        errorGenero = viewModel.validarGenero(genero)
     }
 
     // Verificar si hay errores según tipo de documento
@@ -298,7 +281,7 @@ fun RegistroVoluntarioScreen(
             isGuardando                        // Bloquear mientras se guarda el registro
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
-) { padding ->
+    ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -312,966 +295,983 @@ fun RegistroVoluntarioScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
-            // Información Personal
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Información personal",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    // NOMBRE
-                    OutlinedTextField(
-                        value = nombre,
-                        onValueChange = {
-                            if (it.length <= 40) {
-                                val filtered = it.filter { char -> char.isLetter() || char.isWhitespace() || char in "áéíóúÁÉÍÓÚñÑ" }
-                                viewModel.setNombreDraft(filtered)
-                            }
-                        },
-                        label = { Text("Nombre completo *") },
-                        isError = errorNombre != null && nombre.isNotBlank(),
-                        supportingText = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (errorNombre != null && nombre.isNotBlank()) {
-                                    Text(
-                                        text = errorNombre!!,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (errorNombre == null && nombre.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Nombre válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Text(
-                                    text = "${nombre.length}/40",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorNombre != null && nombre.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorNombre == null && nombre.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // ✅ NUEVO: SELECTOR DE TIPO DE DOCUMENTO
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
-                        )
+                // Información Personal
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp)
-                        ) {
-                            Text(
-                                text = "Tipo de documento *",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = tipoDocumento == "DNI",
-                                    onClick = {
-                                        viewModel.setTipoDocumentoDraft("DNI")
-                                        // Limpiar el campo contrario
-                                        viewModel.setPasaporteDraft("")
-                                        errorPasaporte = null
-                                    },
-                                    label = { Text("DNI hondureño") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilterChip(
-                                    selected = tipoDocumento == "Pasaporte",
-                                    onClick = {
-                                        viewModel.setTipoDocumentoDraft("Pasaporte")
-                                        // Limpiar el campo contrario
-                                        viewModel.setDniDraft("")
-                                        errorDNI = null
-                                    },
-                                    label = { Text("Pasaporte") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
-                    // DNI O PASAPORTE (según selección)
-                    if (tipoDocumento == "DNI") {
-                        // DNI (CON VISUALTRANSFORMATION)
-                        OutlinedTextField(
-                            value = dni,
-                            onValueChange = { input ->
-                                viewModel.setDniDraft(input.filter { it.isDigit() }.take(13))
-                            },
-                            label = { Text("DNI *") },
-                            placeholder = { Text("0708-2005-00276") },
-                            visualTransformation = DniVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            isError = errorDNI != null && dni.isNotBlank(),
-                            supportingText = {
-                                if (errorDNI != null && dni.isNotBlank()) {
-                                    Text(
-                                        text = errorDNI!!,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (errorDNI == null && dni.length == 13) {
-                                    Text(
-                                        text = "✓ DNI válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Text("Formato: XXXX-XXXX-XXXXX")
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = when {
-                                    errorDNI != null && dni.isNotBlank() -> MaterialTheme.colorScheme.error
-                                    errorDNI == null && dni.length == 13 -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.outline
-                                }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "Información personal",
+                            style = MaterialTheme.typography.titleMedium
                         )
-                    } else {
-                        // ✅ NUEVO: CAMPO PASAPORTE
+
+                        // NOMBRE
                         OutlinedTextField(
-                            value = pasaporte,
-                            onValueChange = { input ->
-                                viewModel.setPasaporteDraft(viewModel.formatearPasaporte(input))
+                            value = nombre,
+                            onValueChange = {
+                                if (it.length <= 40) {
+                                    val filtered = it.filter { char -> char.isLetter() || char.isWhitespace() || char in "áéíóúÁÉÍÓÚñÑ" }
+                                    viewModel.setNombreDraft(filtered)
+                                }
                             },
-                            label = { Text("Pasaporte *") },
-                            placeholder = { Text("AB123456") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                            isError = errorPasaporte != null && pasaporte.isNotBlank(),
+                            label = { Text("Nombre completo *") },
+                            isError = errorNombre != null && nombre.isNotBlank(),
                             supportingText = {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    if (errorPasaporte != null && pasaporte.isNotBlank()) {
+                                    if (errorNombre != null && nombre.isNotBlank()) {
                                         Text(
-                                            text = errorPasaporte!!,
+                                            text = errorNombre!!,
                                             color = MaterialTheme.colorScheme.error
                                         )
-                                    } else if (errorPasaporte == null && pasaporte.length >= 6) {
+                                    } else if (errorNombre == null && nombre.isNotBlank()) {
                                         Text(
-                                            text = "✓ Pasaporte válido",
+                                            text = "✓ Nombre válido",
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     } else {
-                                        Text("6-20 caracteres (letras y números)")
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
-                                    Spacer(modifier = Modifier.weight(1f))
                                     Text(
-                                        text = "${pasaporte.length}/20",
+                                        text = "${nombre.length}/40",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = when {
-                                    errorPasaporte != null && pasaporte.isNotBlank() -> MaterialTheme.colorScheme.error
-                                    errorPasaporte == null && pasaporte.length >= 6 -> MaterialTheme.colorScheme.primary
+                                    errorNombre != null && nombre.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorNombre == null && nombre.isNotBlank() -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.outline
                                 }
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
 
-                    // ✅ NUEVO: FECHA DE NACIMIENTO
-                    OutlinedTextField(
-                        value = fechaNacimiento,
-                        onValueChange = { },
-                        readOnly = true,
-                        label = { Text("Fecha de nacimiento *") },
-                        placeholder = { Text("AAAA-MM-DD") },
-                        trailingIcon = {
-                            IconButton(onClick = { showDatePicker = true }) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = "Seleccionar fecha")
-                            }
-                        },
-                        isError = errorFechaNacimiento != null && fechaNacimiento.isNotBlank(),
-                        supportingText = {
-                            if (errorFechaNacimiento != null && fechaNacimiento.isNotBlank()) {
+                        // ✅ NUEVO: SELECTOR DE TIPO DE DOCUMENTO
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp)
+                            ) {
                                 Text(
-                                    text = errorFechaNacimiento!!,
-                                    color = MaterialTheme.colorScheme.error
+                                    text = "Tipo de documento *",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            } else if (errorFechaNacimiento == null && fechaNacimiento.isNotBlank()) {
-                                val edad = viewModel.calcularEdad(fechaNacimiento)
-                                Text(
-                                    text = "✓ Válido (Edad: $edad años)",
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                Text("Debe ser mayor de 18 años")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = tipoDocumento == "DNI",
+                                        onClick = {
+                                            viewModel.setTipoDocumentoDraft("DNI")
+                                            // Limpiar el campo contrario
+                                            viewModel.setPasaporteDraft("")
+                                        },
+                                        label = { Text("DNI hondureño") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilterChip(
+                                        selected = tipoDocumento == "Pasaporte",
+                                        onClick = {
+                                            viewModel.setTipoDocumentoDraft("Pasaporte")
+                                            // Limpiar el campo contrario
+                                            viewModel.setDniDraft("")
+                                        },
+                                        label = { Text("Pasaporte") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorFechaNacimiento != null && fechaNacimiento.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorFechaNacimiento == null && fechaNacimiento.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        }
 
-                    // ✅ NUEVO: GÉNERO
-                    ExposedDropdownMenuBox(
-                        expanded = expandedGenero,
-                        onExpandedChange = { expandedGenero = it }
-                    ) {
+                        // DNI O PASAPORTE (según selección)
+                        if (tipoDocumento == "DNI") {
+                            // DNI (CON VISUALTRANSFORMATION)
+                            OutlinedTextField(
+                                value = dni,
+                                onValueChange = { input ->
+                                    viewModel.setDniDraft(input.filter { it in '0'..'9' }.take(13))
+                                },
+                                label = { Text("DNI *") },
+                                placeholder = { Text("0708-2005-00276") },
+                                visualTransformation = DniVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                isError = errorDNI != null && dni.isNotBlank(),
+                                supportingText = {
+                                    if (errorDNI != null && dni.isNotBlank()) {
+                                        Text(
+                                            text = errorDNI!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorDNI == null && dni.length == 13) {
+                                        Text(
+                                            text = "✓ Formato de DNI válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Text("Formato: XXXX-XXXX-XXXXX")
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = when {
+                                        errorDNI != null && dni.isNotBlank() -> MaterialTheme.colorScheme.error
+                                        errorDNI == null && dni.length == 13 -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            // ✅ NUEVO: CAMPO PASAPORTE
+                            OutlinedTextField(
+                                value = pasaporte,
+                                onValueChange = { input ->
+                                    viewModel.setPasaporteDraft(viewModel.formatearPasaporte(input))
+                                },
+                                label = { Text("Pasaporte *") },
+                                placeholder = { Text("AB123456") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                                isError = errorPasaporte != null && pasaporte.isNotBlank(),
+                                supportingText = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        if (errorPasaporte != null && pasaporte.isNotBlank()) {
+                                            Text(
+                                                text = errorPasaporte!!,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        } else if (errorPasaporte == null && pasaporte.length >= 6) {
+                                            Text(
+                                                text = "✓ Pasaporte válido",
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Text("6-20 caracteres (letras y números)")
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = "${pasaporte.length}/20",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = when {
+                                        errorPasaporte != null && pasaporte.isNotBlank() -> MaterialTheme.colorScheme.error
+                                        errorPasaporte == null && pasaporte.length >= 6 -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        // ✅ NUEVO: FECHA DE NACIMIENTO
                         OutlinedTextField(
-                            value = genero,
-                            onValueChange = { },
-                            readOnly = true,
-                            label = { Text("Género *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedGenero) },
-                            isError = errorGenero != null && genero.isBlank(),
+                            value = fechaNacimiento.filter { it in '0'..'9' }.take(8),
+                            onValueChange = { entrada ->
+                                val anterior = fechaNacimiento.filter { it in '0'..'9' }.take(8)
+                                val digitos = ajustarFechaNacimientoManual(anterior, entrada)
+                                viewModel.setFechaNacimientoDraft(formatearFechaNacimiento(digitos).trimEnd('-'))
+                            },
+                            visualTransformation = FechaNacimientoVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            label = { Text("Fecha de nacimiento *") },
+                            placeholder = { Text("AAAA-MM-DD") },
+                            trailingIcon = {
+                                IconButton(onClick = { showDatePicker = true }) {
+                                    Icon(Icons.Default.CalendarToday, contentDescription = "Seleccionar fecha")
+                                }
+                            },
+                            isError = errorFechaNacimiento != null && fechaNacimiento.isNotBlank(),
                             supportingText = {
-                                if (errorGenero != null && genero.isBlank()) {
+                                if (errorFechaNacimiento != null && fechaNacimiento.isNotBlank()) {
                                     Text(
-                                        text = errorGenero!!,
+                                        text = errorFechaNacimiento!!,
                                         color = MaterialTheme.colorScheme.error
                                     )
-                                } else if (errorGenero == null && genero.isNotBlank()) {
+                                } else if (errorFechaNacimiento == null && fechaNacimiento.isNotBlank()) {
+                                    val edad = viewModel.calcularEdad(fechaNacimiento)
                                     Text(
-                                        text = "✓ Válido",
+                                        text = "✓ Válido (edad: $edad años)",
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                } else {
+                                    Text("AAAA-MM-DD. Edad mínima: 18 años")
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = when {
-                                    errorGenero != null && genero.isBlank() -> MaterialTheme.colorScheme.error
-                                    errorGenero == null && genero.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    errorFechaNacimiento != null && fechaNacimiento.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorFechaNacimiento == null && fechaNacimiento.isNotBlank() -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.outline
                                 }
                             ),
-                            modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(
-                            expanded = expandedGenero,
-                            onDismissRequest = { expandedGenero = false }
-                        ) {
-                            generos.forEach { gen ->
-                                DropdownMenuItem(
-                                    text = { Text(gen) },
-                                    onClick = {
-                                        viewModel.setGeneroDraft(gen)
-                                        expandedGenero = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // TELÉFONO (CON VISUALTRANSFORMATION)
-                    OutlinedTextField(
-                        value = telefono,
-                        onValueChange = { input ->
-                            viewModel.setTelefonoDraft(input.filter { it.isDigit() }.take(8))
-                        },
-                        label = { Text("Teléfono") },
-                        placeholder = { Text("2245-5566") },
-                        visualTransformation = TelefonoVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        isError = errorTelefono != null && telefono.isNotBlank(),
-                        supportingText = {
-                            if (errorTelefono != null && telefono.isNotBlank()) {
-                                Text(
-                                    text = errorTelefono!!,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else if (errorTelefono == null && telefono.length == 8) {
-                                Text(
-                                    text = "✓ Teléfono válido",
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                Text("8 dígitos, debe empezar con 2, 3, 8 o 9")
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorTelefono != null && telefono.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorTelefono == null && telefono.length == 8 -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // CORREO
-                    OutlinedTextField(
-                        value = correo,
-                        onValueChange = {
-                            if (it.length <= 50) viewModel.setCorreoDraft(it)
-                        },
-                        label = { Text("Correo") },
-                        placeholder = { Text("ejemplo@correo.com") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        isError = errorCorreo != null && correo.isNotBlank(),
-                        supportingText = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (errorCorreo != null && correo.isNotBlank()) {
-                                    Text(
-                                        text = errorCorreo!!,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (errorCorreo == null && correo.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Correo válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Text(
-                                    text = "${correo.length}/50",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorCorreo != null && correo.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorCorreo == null && correo.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // TIPO DE USUARIO
-                    if (esPrimerUsuario) {
-                        // ✅ PRIMER USUARIO: Campo deshabilitado mostrando "Administrador"
-                        OutlinedTextField(
-                            value = "Administrador",
-                            onValueChange = { },
-                            readOnly = true,
-                            label = { Text("Tipo de usuario *") },
-                            enabled = false,
-                            supportingText = {
-                                Text(
-                                    "Serás el primer administrador del sistema",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                disabledBorderColor = MaterialTheme.colorScheme.primary,
-                                disabledLabelColor = MaterialTheme.colorScheme.primary,
-                                disabledTextColor = MaterialTheme.colorScheme.onSurface
-                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
-                        // ✅ USUARIOS POSTERIORES: Dropdown normal
+
+                        // ✅ NUEVO: GÉNERO
                         ExposedDropdownMenuBox(
-                            expanded = expandedTipoUsuario,
-                            onExpandedChange = { expandedTipoUsuario = it }
+                            expanded = expandedGenero,
+                            onExpandedChange = { expandedGenero = it }
                         ) {
                             OutlinedTextField(
-                                value = tipoUsuario,
+                                value = genero,
                                 onValueChange = { },
                                 readOnly = true,
-                                label = { Text("Tipo de usuario *") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedTipoUsuario) },
-                                isError = errorTipoUsuario != null,
+                                label = { Text("Género *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedGenero) },
+                                isError = errorGenero != null && genero.isBlank(),
                                 supportingText = {
-                                    if (errorTipoUsuario != null) {
+                                    if (errorGenero != null && genero.isBlank()) {
                                         Text(
-                                            text = errorTipoUsuario!!,
+                                            text = errorGenero!!,
                                             color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorGenero == null && genero.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = when {
+                                        errorGenero != null && genero.isBlank() -> MaterialTheme.colorScheme.error
+                                        errorGenero == null && genero.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
                                 modifier = Modifier
                                     .menuAnchor()
                                     .fillMaxWidth()
                             )
                             ExposedDropdownMenu(
-                                expanded = expandedTipoUsuario,
-                                onDismissRequest = { expandedTipoUsuario = false }
+                                expanded = expandedGenero,
+                                onDismissRequest = { expandedGenero = false }
                             ) {
-                                tiposUsuario.forEach { tipo ->
+                                generos.forEach { gen ->
                                     DropdownMenuItem(
-                                        text = { Text(tipo) },
+                                        text = { Text(gen) },
                                         onClick = {
-                                            viewModel.setTipoUsuarioDraft(tipo)
-                                            expandedTipoUsuario = false
+                                            viewModel.setGeneroDraft(gen)
+                                            expandedGenero = false
                                         }
                                     )
                                 }
                             }
                         }
-                    }
-                }
-            }
 
-            // Información de Ubicación
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Ubicación",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    // DIRECCIÓN
-                    OutlinedTextField(
-                        value = direccion,
-                        onValueChange = {
-                            if (it.length <= 100) viewModel.setDireccionDraft(it)
-                        },
-                        label = { Text("Dirección *") },
-                        isError = errorDireccion != null && direccion.isNotBlank(),
-                        supportingText = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (errorDireccion != null && direccion.isNotBlank()) {
+                        // TELÉFONO (CON VISUALTRANSFORMATION)
+                        OutlinedTextField(
+                            value = telefono,
+                            onValueChange = { input ->
+                                viewModel.setTelefonoDraft(input.filter { it in '0'..'9' }.take(8))
+                            },
+                            label = { Text("Teléfono *") },
+                            placeholder = { Text("2245-5566") },
+                            visualTransformation = TelefonoVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            isError = errorTelefono != null && telefono.isNotBlank(),
+                            supportingText = {
+                                if (errorTelefono != null && telefono.isNotBlank()) {
                                     Text(
-                                        text = errorDireccion!!,
+                                        text = errorTelefono!!,
                                         color = MaterialTheme.colorScheme.error
                                     )
-                                } else if (errorDireccion == null && direccion.isNotBlank()) {
+                                } else if (errorTelefono == null && telefono.length == 8) {
                                     Text(
-                                        text = "✓ Válido",
+                                        text = "✓ Teléfono válido",
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Text(
-                                    text = "${direccion.length}/100",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorDireccion != null && direccion.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorDireccion == null && direccion.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // DEPARTAMENTO (DROPDOWN)
-                    ExposedDropdownMenuBox(
-                        expanded = expandedDepartamento,
-                        onExpandedChange = { expandedDepartamento = it }
-                    ) {
-                        OutlinedTextField(
-                            value = departamento,
-                            onValueChange = { },
-                            readOnly = true,
-                            label = { Text("Departamento *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDepartamento) },
-                            isError = errorDepartamento != null && departamento.isBlank(),
-                            supportingText = {
-                                if (errorDepartamento != null && departamento.isBlank()) {
-                                    Text(
-                                        text = errorDepartamento!!,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (errorDepartamento == null && departamento.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Text("8 dígitos, debe empezar con 2, 3, 8 o 9")
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = when {
-                                    errorDepartamento != null && departamento.isBlank() -> MaterialTheme.colorScheme.error
-                                    errorDepartamento == null && departamento.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    errorTelefono != null && telefono.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorTelefono == null && telefono.length == 8 -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.outline
                                 }
                             ),
-                            modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        ExposedDropdownMenu(
-                            expanded = expandedDepartamento,
-                            onDismissRequest = { expandedDepartamento = false }
-                        ) {
-                            hn.unah.raindata.data.utils.DepartamentosHonduras.departamentos.forEach { depto ->
-                                DropdownMenuItem(
-                                    text = { Text(depto) },
-                                    onClick = {
-                                        viewModel.setDepartamentoDraft(depto)
-                                        expandedDepartamento = false
+
+                        // CORREO
+                        OutlinedTextField(
+                            value = correo,
+                            onValueChange = {
+                                if (it.length <= 50) viewModel.setCorreoDraft(it)
+                            },
+                            label = { Text("Correo") },
+                            placeholder = { Text("ejemplo@correo.com") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            isError = errorCorreo != null && correo.isNotBlank(),
+                            supportingText = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    if (errorCorreo != null && correo.isNotBlank()) {
+                                        Text(
+                                            text = errorCorreo!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorCorreo == null && correo.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Correo válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
-                                )
-                            }
-                        }
-                    }
-
-                    // MUNICIPIO (DROPDOWN)
-                    ExposedDropdownMenuBox(
-                        expanded = expandedMunicipio,
-                        onExpandedChange = { expandedMunicipio = it }
-                    ) {
-                        OutlinedTextField(
-                            value = municipio,
-                            onValueChange = { },
-                            readOnly = true,
-                            label = { Text("Municipio *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedMunicipio) },
-                            enabled = departamento.isNotBlank(),
-                            isError = errorMunicipio != null && municipio.isBlank(),
-                            supportingText = {
-                                if (errorMunicipio != null && municipio.isBlank()) {
                                     Text(
-                                        text = errorMunicipio!!,
-                                        color = MaterialTheme.colorScheme.error
+                                        text = "${correo.length}/50",
+                                        style = MaterialTheme.typography.bodySmall
                                     )
-                                } else if (errorMunicipio == null && municipio.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else if (departamento.isBlank()) {
-                                    Text("Primero seleccione un departamento")
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = when {
-                                    errorMunicipio != null && municipio.isBlank() -> MaterialTheme.colorScheme.error
-                                    errorMunicipio == null && municipio.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    errorCorreo != null && correo.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorCorreo == null && correo.isNotBlank() -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.outline
                                 }
                             ),
-                            modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        ExposedDropdownMenu(
-                            expanded = expandedMunicipio,
-                            onDismissRequest = { expandedMunicipio = false }
-                        ) {
-                            if (municipiosDisponibles.isEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text("Seleccione primero un departamento") },
-                                    onClick = { }
-                                )
-                            } else {
-                                municipiosDisponibles.forEach { muni ->
-                                    DropdownMenuItem(
-                                        text = { Text(muni) },
-                                        onClick = {
-                                            viewModel.setMunicipioDraft(muni)
-                                            expandedMunicipio = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
 
-                    // ALDEA O COLONIA
-                    OutlinedTextField(
-                        value = aldea,
-                        onValueChange = {
-                            if (it.length <= 50) viewModel.setAldeaDraft(it)
-                        },
-                        label = { Text("Aldea o colonia *") },
-                        isError = errorAldea != null && aldea.isNotBlank(),
-                        supportingText = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (errorAldea != null && aldea.isNotBlank()) {
+                        // TIPO DE USUARIO
+                        if (esPrimerUsuario) {
+                            // ✅ PRIMER USUARIO: Campo deshabilitado mostrando "Administrador"
+                            OutlinedTextField(
+                                value = "Administrador",
+                                onValueChange = { },
+                                readOnly = true,
+                                label = { Text("Tipo de usuario *") },
+                                enabled = false,
+                                supportingText = {
                                     Text(
-                                        text = errorAldea!!,
-                                        color = MaterialTheme.colorScheme.error
+                                        "Será el primer administrador del sistema",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                } else if (errorAldea == null && aldea.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Text(
-                                    text = "${aldea.length}/50",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorAldea != null && aldea.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorAldea == null && aldea.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // CASERÍO/BARRIO/COLONIA
-                    OutlinedTextField(
-                        value = caserioBarrioColonia,
-                        onValueChange = {
-                            if (it.length <= 50) viewModel.setCaserioDraft(it)
-                        },
-                        label = { Text("Caserío/Barrio/Colonia") },
-                        isError = errorCaserio != null && caserioBarrioColonia.isNotBlank(),
-                        supportingText = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (errorCaserio != null && caserioBarrioColonia.isNotBlank()) {
-                                    Text(
-                                        text = errorCaserio!!,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (errorCaserio == null && caserioBarrioColonia.isNotBlank()) {
-                                    Text(
-                                        text = "✓ Válido",
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Text(
-                                    text = "${caserioBarrioColonia.length}/50",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = when {
-                                errorCaserio != null && caserioBarrioColonia.isNotBlank() -> MaterialTheme.colorScheme.error
-                                errorCaserio == null && caserioBarrioColonia.isNotBlank() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            // Observaciones
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Observaciones",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = observaciones,
-                        onValueChange = { viewModel.setObservacionesDraft(it) },
-                        label = { Text("Observaciones adicionales (opcional)") },
-                        isError = errorObservaciones != null && observaciones.isNotBlank(),
-                        supportingText = {
-                            if (errorObservaciones != null && observaciones.isNotBlank()) {
-                                Text(
-                                    text = errorObservaciones!!,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else if (observaciones.isNotBlank() && observaciones.length < 10) {
-                                Text("Mínimo 10 caracteres si desea agregar observaciones")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3
-                    )
-                }
-            }
-
-            // Botones
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            // ✅ VALIDACIONES DOBLES DE SEGURIDAD
-                            if (fechaNacimiento.isBlank()) {
-                                snackbarHostState.showSnackbar("⚠️ La fecha de nacimiento es obligatoria")
-                                return@launch
-                            }
-
-                            if (genero.isBlank()) {
-                                snackbarHostState.showSnackbar("⚠️ El género es obligatorio")
-                                return@launch
-                            }
-
-                            // ... resto del código (validación DNI/Pasaporte, etc)
-                            // Validar según tipo de documento
-                            if (tipoDocumento == "DNI") {
-                                val dniLimpio = viewModel.limpiarDNI(dni)
-                                val existe = viewModel.existeDNI(dniLimpio)
-
-                                if (existe) {
-                                    snackbarHostState.showSnackbar(
-                                        message = "⚠️ Este DNI ya está registrado en el sistema",
-                                        duration = SnackbarDuration.Long
-                                    )
-                                    return@launch
-                                }
-                            } else {
-                                val existe = viewModel.existePasaporte(pasaporte)
-
-                                if (existe) {
-                                    snackbarHostState.showSnackbar(
-                                        message = "⚠️ Este pasaporte ya está registrado en el sistema",
-                                        duration = SnackbarDuration.Long
-                                    )
-                                    return@launch
-                                }
-                            }
-
-                            val voluntario = Voluntario(
-                                firebase_uid = firebaseUid,
-                                nombre = nombre,
-                                direccion = direccion,
-                                departamento = departamento,
-                                municipio = municipio,
-                                aldea = aldea,
-                                caserio_barrio_colonia = caserioBarrioColonia.ifBlank { "" },
-                                telefono = if (telefono.isBlank()) null else viewModel.limpiarTelefono(telefono),
-                                email = correo,
-                                tipo_documento = tipoDocumento,
-                                cedula = if (tipoDocumento == "DNI") viewModel.limpiarDNI(dni) else null,
-                                pasaporte = if (tipoDocumento == "Pasaporte") pasaporte else null,
-                                fecha_nacimiento = fechaNacimiento,
-                                genero = genero,
-                                tipo_usuario = tipoUsuario,
-                                estado_aprobacion = if (tipoUsuario == "Administrador" && !esPrimerUsuario) "Pendiente" else "Aprobado",
-                                observaciones = observaciones.ifBlank { null }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    disabledBorderColor = MaterialTheme.colorScheme.primary,
+                                    disabledLabelColor = MaterialTheme.colorScheme.primary,
+                                    disabledTextColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
-
-                            isGuardando = true
-
-                            viewModel.guardarVoluntario(
-                                voluntario = voluntario,
-                                onSuccess = {
-                                    val emailDestinatario = correo.trim()
-                                    val nombreDestinatario = nombre.trim()
-                                    val tipoEmail = when (tipoUsuario) {
-                                        "Voluntario" -> EmailService.TipoEmail.BIENVENIDA_VOLUNTARIO
-                                        "Observador" -> EmailService.TipoEmail.BIENVENIDA_OBSERVADOR
-                                        else -> null
+                        } else {
+                            // ✅ USUARIOS POSTERIORES: Dropdown normal
+                            ExposedDropdownMenuBox(
+                                expanded = expandedTipoUsuario,
+                                onExpandedChange = { expandedTipoUsuario = it }
+                            ) {
+                                OutlinedTextField(
+                                    value = tipoUsuario,
+                                    onValueChange = { },
+                                    readOnly = true,
+                                    label = { Text("Tipo de usuario *") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedTipoUsuario) },
+                                    isError = errorTipoUsuario != null,
+                                    supportingText = {
+                                        if (errorTipoUsuario != null) {
+                                            Text(
+                                                text = errorTipoUsuario!!,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .menuAnchor()
+                                        .fillMaxWidth()
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = expandedTipoUsuario,
+                                    onDismissRequest = { expandedTipoUsuario = false }
+                                ) {
+                                    tiposUsuario.forEach { tipo ->
+                                        DropdownMenuItem(
+                                            text = { Text(tipo) },
+                                            onClick = {
+                                                viewModel.setTipoUsuarioDraft(tipo)
+                                                expandedTipoUsuario = false
+                                            }
+                                        )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
 
-                                    if (tipoEmail != null && emailDestinatario.isNotBlank()) {
-                                        val appContext = context.applicationContext
-                                        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                                            var envioExitoso = false
-                                            try {
-                                                val resultado = withTimeoutOrNull(5000L) {
-                                                    when (tipoEmail) {
-                                                        EmailService.TipoEmail.BIENVENIDA_VOLUNTARIO ->
-                                                            EmailService.enviarEmailBienvenidaVoluntario(emailDestinatario, nombreDestinatario)
-                                                        EmailService.TipoEmail.BIENVENIDA_OBSERVADOR ->
-                                                            EmailService.enviarEmailBienvenidaObservador(emailDestinatario, nombreDestinatario)
-                                                        else -> Result.success(Unit)
+                // Información de Ubicación
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Ubicación",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+
+                        // DIRECCIÓN
+                        OutlinedTextField(
+                            value = direccion,
+                            onValueChange = {
+                                if (it.length <= 100) viewModel.setDireccionDraft(it)
+                            },
+                            label = { Text("Dirección *") },
+                            isError = errorDireccion != null && direccion.isNotBlank(),
+                            supportingText = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    if (errorDireccion != null && direccion.isNotBlank()) {
+                                        Text(
+                                            text = errorDireccion!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorDireccion == null && direccion.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        text = "${direccion.length}/100",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = when {
+                                    errorDireccion != null && direccion.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorDireccion == null && direccion.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // DEPARTAMENTO (DROPDOWN)
+                        ExposedDropdownMenuBox(
+                            expanded = expandedDepartamento,
+                            onExpandedChange = { expandedDepartamento = it }
+                        ) {
+                            OutlinedTextField(
+                                value = departamento,
+                                onValueChange = { },
+                                readOnly = true,
+                                label = { Text("Departamento *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDepartamento) },
+                                isError = errorDepartamento != null && departamento.isBlank(),
+                                supportingText = {
+                                    if (errorDepartamento != null && departamento.isBlank()) {
+                                        Text(
+                                            text = errorDepartamento!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorDepartamento == null && departamento.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = when {
+                                        errorDepartamento != null && departamento.isBlank() -> MaterialTheme.colorScheme.error
+                                        errorDepartamento == null && departamento.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .menuAnchor()
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = expandedDepartamento,
+                                onDismissRequest = { expandedDepartamento = false }
+                            ) {
+                                hn.unah.raindata.data.utils.DepartamentosHonduras.departamentos.forEach { depto ->
+                                    DropdownMenuItem(
+                                        text = { Text(depto) },
+                                        onClick = {
+                                            viewModel.setDepartamentoDraft(depto)
+                                            expandedDepartamento = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // MUNICIPIO (DROPDOWN)
+                        ExposedDropdownMenuBox(
+                            expanded = expandedMunicipio,
+                            onExpandedChange = { expandedMunicipio = it }
+                        ) {
+                            OutlinedTextField(
+                                value = municipio,
+                                onValueChange = { },
+                                readOnly = true,
+                                label = { Text("Municipio *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedMunicipio) },
+                                enabled = departamento.isNotBlank(),
+                                isError = errorMunicipio != null && municipio.isBlank(),
+                                supportingText = {
+                                    if (errorMunicipio != null && municipio.isBlank()) {
+                                        Text(
+                                            text = errorMunicipio!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorMunicipio == null && municipio.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else if (departamento.isBlank()) {
+                                        Text("Primero seleccione un departamento")
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = when {
+                                        errorMunicipio != null && municipio.isBlank() -> MaterialTheme.colorScheme.error
+                                        errorMunicipio == null && municipio.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .menuAnchor()
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = expandedMunicipio,
+                                onDismissRequest = { expandedMunicipio = false }
+                            ) {
+                                if (municipiosDisponibles.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Seleccione primero un departamento") },
+                                        onClick = { }
+                                    )
+                                } else {
+                                    municipiosDisponibles.forEach { muni ->
+                                        DropdownMenuItem(
+                                            text = { Text(muni) },
+                                            onClick = {
+                                                viewModel.setMunicipioDraft(muni)
+                                                expandedMunicipio = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ALDEA O COLONIA
+                        OutlinedTextField(
+                            value = aldea,
+                            onValueChange = {
+                                if (it.length <= 50) viewModel.setAldeaDraft(it)
+                            },
+                            label = { Text("Aldea o colonia *") },
+                            isError = errorAldea != null && aldea.isNotBlank(),
+                            supportingText = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    if (errorAldea != null && aldea.isNotBlank()) {
+                                        Text(
+                                            text = errorAldea!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorAldea == null && aldea.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        text = "${aldea.length}/50",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = when {
+                                    errorAldea != null && aldea.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorAldea == null && aldea.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // CASERÍO/BARRIO/COLONIA
+                        OutlinedTextField(
+                            value = caserioBarrioColonia,
+                            onValueChange = {
+                                if (it.length <= 50) viewModel.setCaserioDraft(it)
+                            },
+                            label = { Text("Caserío/Barrio/Colonia") },
+                            isError = errorCaserio != null && caserioBarrioColonia.isNotBlank(),
+                            supportingText = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    if (errorCaserio != null && caserioBarrioColonia.isNotBlank()) {
+                                        Text(
+                                            text = errorCaserio!!,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else if (errorCaserio == null && caserioBarrioColonia.isNotBlank()) {
+                                        Text(
+                                            text = "✓ Válido",
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        text = "${caserioBarrioColonia.length}/50",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = when {
+                                    errorCaserio != null && caserioBarrioColonia.isNotBlank() -> MaterialTheme.colorScheme.error
+                                    errorCaserio == null && caserioBarrioColonia.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                // Observaciones
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Observaciones",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = observaciones,
+                            onValueChange = { if (it.length <= 200) viewModel.setObservacionesDraft(it) },
+                            label = { Text("Observaciones adicionales (opcional)") },
+                            isError = errorObservaciones != null && observaciones.isNotBlank(),
+                            supportingText = {
+                                if (errorObservaciones != null && observaciones.isNotBlank()) {
+                                    Text(
+                                        text = errorObservaciones!!,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    Text("${observaciones.length}/200 caracteres (mínimo 10 si escribe observaciones)")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3
+                        )
+                    }
+                }
+
+                // Botones
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                // Volver a comprobar el formulario antes de intentar guardar.
+                                if (hayErrores || isGuardando) {
+                                    snackbarHostState.showSnackbar("Corrija los errores antes de guardar")
+                                    return@launch
+                                }
+                                // ✅ VALIDACIONES DOBLES DE SEGURIDAD
+                                if (fechaNacimiento.isBlank()) {
+                                    snackbarHostState.showSnackbar("⚠️ La fecha de nacimiento es obligatoria")
+                                    return@launch
+                                }
+
+                                if (genero.isBlank()) {
+                                    snackbarHostState.showSnackbar("⚠️ El género es obligatorio")
+                                    return@launch
+                                }
+
+                                // ... resto del código (validación DNI/Pasaporte, etc)
+                                // Validar según tipo de documento
+                                if (tipoDocumento == "DNI") {
+                                    val dniLimpio = viewModel.limpiarDNI(dni)
+                                    val existe = viewModel.existeDNI(dniLimpio)
+
+                                    if (existe) {
+                                        snackbarHostState.showSnackbar(
+                                            message = "⚠️ Este DNI ya está registrado en el sistema",
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        return@launch
+                                    }
+                                } else {
+                                    val existe = viewModel.existePasaporte(pasaporte)
+
+                                    if (existe) {
+                                        snackbarHostState.showSnackbar(
+                                            message = "⚠️ Este pasaporte ya está registrado en el sistema",
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        return@launch
+                                    }
+                                }
+
+                                val voluntario = Voluntario(
+                                    firebase_uid = firebaseUid,
+                                    nombre = nombre,
+                                    direccion = direccion,
+                                    departamento = departamento,
+                                    municipio = municipio,
+                                    aldea = aldea,
+                                    caserio_barrio_colonia = caserioBarrioColonia.ifBlank { "" },
+                                    telefono = if (telefono.isBlank()) null else viewModel.limpiarTelefono(telefono),
+                                    email = correo,
+                                    tipo_documento = tipoDocumento,
+                                    cedula = if (tipoDocumento == "DNI") viewModel.limpiarDNI(dni) else null,
+                                    pasaporte = if (tipoDocumento == "Pasaporte") pasaporte else null,
+                                    fecha_nacimiento = fechaNacimiento,
+                                    genero = genero,
+                                    tipo_usuario = tipoUsuario,
+                                    estado_aprobacion = if (tipoUsuario == "Administrador" && !esPrimerUsuario) "Pendiente" else "Aprobado",
+                                    observaciones = observaciones.ifBlank { null }
+                                )
+
+                                isGuardando = true
+
+                                viewModel.guardarVoluntario(
+                                    voluntario = voluntario,
+                                    onSuccess = {
+                                        val emailDestinatario = correo.trim()
+                                        val nombreDestinatario = nombre.trim()
+                                        val tipoEmail = when (tipoUsuario) {
+                                            "Voluntario" -> EmailService.TipoEmail.BIENVENIDA_VOLUNTARIO
+                                            "Observador" -> EmailService.TipoEmail.BIENVENIDA_OBSERVADOR
+                                            else -> null
+                                        }
+
+                                        if (tipoEmail != null && emailDestinatario.isNotBlank()) {
+                                            val appContext = context.applicationContext
+                                            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                                var envioExitoso = false
+                                                try {
+                                                    val resultado = withTimeoutOrNull(5000L) {
+                                                        when (tipoEmail) {
+                                                            EmailService.TipoEmail.BIENVENIDA_VOLUNTARIO ->
+                                                                EmailService.enviarEmailBienvenidaVoluntario(emailDestinatario, nombreDestinatario)
+                                                            EmailService.TipoEmail.BIENVENIDA_OBSERVADOR ->
+                                                                EmailService.enviarEmailBienvenidaObservador(emailDestinatario, nombreDestinatario)
+                                                            else -> Result.success(Unit)
+                                                        }
+                                                    }
+                                                    envioExitoso = resultado?.isSuccess == true
+                                                } catch (e: Exception) {
+                                                    envioExitoso = false
+                                                }
+                                                withContext(Dispatchers.Main) {
+                                                    if (envioExitoso) {
+                                                        android.widget.Toast.makeText(appContext, "Usuario registrado exitosamente. Se ha enviado un correo de bienvenida.", android.widget.Toast.LENGTH_LONG).show()
+                                                    } else {
+                                                        android.widget.Toast.makeText(appContext, "Su cuenta fue creada correctamente. Sin embargo, no pudimos enviar el correo de confirmación por un problema de conexión.", android.widget.Toast.LENGTH_LONG).show()
                                                     }
                                                 }
-                                                envioExitoso = resultado?.isSuccess == true
-                                            } catch (e: Exception) {
-                                                envioExitoso = false
                                             }
-                                            withContext(Dispatchers.Main) {
-                                                if (envioExitoso) {
-                                                    android.widget.Toast.makeText(appContext, "Usuario registrado exitosamente. Se ha enviado un correo de bienvenida.", android.widget.Toast.LENGTH_LONG).show()
-                                                } else {
-                                                    android.widget.Toast.makeText(appContext, "Su cuenta fue creada correctamente. Sin embargo, no pudimos enviar el correo de confirmacion por un problema de conexion.", android.widget.Toast.LENGTH_LONG).show()
-                                                }
-                                            }
+                                        } else {
+                                            android.widget.Toast.makeText(context, "Usuario registrado exitosamente.", android.widget.Toast.LENGTH_LONG).show()
                                         }
-                                    } else {
-                                        android.widget.Toast.makeText(context, "Usuario registrado exitosamente.", android.widget.Toast.LENGTH_LONG).show()
-                                    }
 
-                                    onVoluntarioGuardado(voluntario)
-                                },
-                                onError = { errorMsg ->
-                                    isGuardando = false
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("No se pudo crear la cuenta: $errorMsg")
+                                        onVoluntarioGuardado(voluntario)
+                                    },
+                                    onError = { errorMsg ->
+                                        isGuardando = false
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("No se pudo crear la cuenta: $errorMsg")
+                                        }
                                     }
-                                }
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = !hayErrores && !isGuardando
+                    ) {
+                        Text("Guardar")
+                    }
+
+                    OutlinedButton(
+                        onClick = { viewModel.limpiarDraft() },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isGuardando
+                    ) {
+                        Text("Limpiar")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.limpiarDraft()
+                            onVoluntarioGuardado(null)
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isGuardando
+                    ) {
+                        Text("Cancelar")
+                    }
+
+                    // Resumen de errores
+                    val erroresVisibles = listOfNotNull(
+                        if (errorNombre != null && nombre.isNotBlank()) errorNombre else null,
+                        if (tipoDocumento == "DNI" && errorDNI != null && dni.isNotBlank()) errorDNI else null,
+                        if (tipoDocumento == "Pasaporte" && errorPasaporte != null && pasaporte.isNotBlank()) errorPasaporte else null,
+                        if (errorTelefono != null && telefono.isNotBlank()) errorTelefono else null,
+                        if (errorCorreo != null && correo.isNotBlank()) errorCorreo else null,
+                        if (errorDireccion != null && direccion.isNotBlank()) errorDireccion else null,
+                        if (errorDepartamento != null && departamento.isNotBlank()) errorDepartamento else null,
+                        if (errorMunicipio != null && municipio.isNotBlank()) errorMunicipio else null,
+                        if (errorAldea != null && aldea.isNotBlank()) errorAldea else null,
+                        if (errorCaserio != null && caserioBarrioColonia.isNotBlank()) errorCaserio else null,
+                        if (errorTipoUsuario != null && !soloAdministrador) errorTipoUsuario else null,
+                        if (errorObservaciones != null && observaciones.isNotBlank()) errorObservaciones else null,
+                        if (errorFechaNacimiento != null && fechaNacimiento.isNotBlank()) errorFechaNacimiento else null,
+                        if (errorGenero != null && genero.isBlank()) errorGenero else null
+                    )
+
+                    if (erroresVisibles.isNotEmpty()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
                             )
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "⚠️ Corrija los siguientes errores:",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                erroresVisibles.forEach { error ->
+                                    Text(
+                                        text = "• $error",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !hayErrores && !isGuardando
-                ) {
-                    Text("Guardar")
-                }
+                    }
 
-                OutlinedButton(
-                    onClick = { viewModel.limpiarDraft() },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isGuardando
-                ) {
-                    Text("Limpiar")
+                    if (isGuardando) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f))
+                                .clickable(enabled = false) {},
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "Guardando registro...",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
 
-                OutlinedButton(
-                    onClick = {
-                        viewModel.limpiarDraft()
-                        onVoluntarioGuardado(null)
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isGuardando
-                ) {
-                    Text("Cancelar")
+        // ✅ DATE PICKER DIALOG
+        // ✅ DATE PICKER DIALOG EN ESPAÑOL
+        if (showDatePicker) {
+            val fechaMaxima = LocalDate.now().minusYears(18)
+            val maximoMillis = fechaMaxima.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            val fechaInicial = runCatching { LocalDate.parse(fechaNacimiento) }.getOrNull()
+                ?.takeIf { it.year >= 1900 && !it.isAfter(fechaMaxima) }
+                ?: fechaMaxima
+            val datePickerState = rememberDatePickerState(
+                initialSelectedDateMillis = fechaInicial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= maximoMillis
+                    override fun isSelectableYear(year: Int): Boolean = year <= fechaMaxima.year
                 }
-
-            // Resumen de errores
-            val erroresVisibles = listOfNotNull(
-                if (errorNombre != null && nombre.isNotBlank()) errorNombre else null,
-                if (tipoDocumento == "DNI" && errorDNI != null && dni.isNotBlank()) errorDNI else null,
-                if (tipoDocumento == "Pasaporte" && errorPasaporte != null && pasaporte.isNotBlank()) errorPasaporte else null,
-                if (errorTelefono != null && telefono.isNotBlank()) errorTelefono else null,
-                if (errorCorreo != null && correo.isNotBlank()) errorCorreo else null,
-                if (errorDireccion != null && direccion.isNotBlank()) errorDireccion else null,
-                if (errorDepartamento != null && departamento.isNotBlank()) errorDepartamento else null,
-                if (errorMunicipio != null && municipio.isNotBlank()) errorMunicipio else null,
-                if (errorAldea != null && aldea.isNotBlank()) errorAldea else null,
-                if (errorCaserio != null && caserioBarrioColonia.isNotBlank()) errorCaserio else null,
-                if (errorTipoUsuario != null && !soloAdministrador) errorTipoUsuario else null,
-                if (errorObservaciones != null && observaciones.isNotBlank()) errorObservaciones else null,
-                if (errorFechaNacimiento != null && fechaNacimiento.isNotBlank()) errorFechaNacimiento else null,
-                if (errorGenero != null && genero.isBlank()) errorGenero else null
             )
 
-            if (erroresVisibles.isNotEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "⚠️ Corrija los siguientes errores:",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        erroresVisibles.forEach { error ->
-                            Text(
-                                text = "• $error",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            datePickerState.selectedDateMillis?.let { millis ->
+                                // DatePicker entrega el inicio del día en UTC, no en hora local.
+                                val fecha = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                                viewModel.setFechaNacimientoDraft(fecha.toString())
+                            }
+                            showDatePicker = false
                         }
-                    }
-                }
-            }
-
-            if (isGuardando) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f))
-                        .clickable(enabled = false) {},
-                    contentAlignment = Alignment.Center
-                ) {
-                    Card(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = "Guardando registro...",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Text("Aceptar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDatePicker = false }) {
+                        Text("Cancelar")
                     }
                 }
+            ) {
+                DatePicker(state = datePickerState)
             }
         }
     }
-    }
-
-    // ✅ DATE PICKER DIALOG
-    // ✅ DATE PICKER DIALOG EN ESPAÑOL
-    if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = System.currentTimeMillis()
-        )
-
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            val calendar = Calendar.getInstance()
-                            calendar.timeInMillis = millis
-                            val formato = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                            viewModel.setFechaNacimientoDraft(formato.format(calendar.time))
-                        }
-                        showDatePicker = false
-                    }
-                ) {
-                    Text("Aceptar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancelar")
-                }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-}
 }

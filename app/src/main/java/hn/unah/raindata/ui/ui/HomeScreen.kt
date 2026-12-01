@@ -31,7 +31,7 @@ fun HomeScreen(
 
     // Flujo de permisos. Solo mostrará diálogos si no se han concedido/configurado previamente.
     PermissionFlow(
-        onFlowCompleted = { 
+        onFlowCompleted = {
             // Opcional: Registrar métricas o recargar algo al terminar
         }
     )
@@ -62,7 +62,7 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "REVOCLIMAP",
+                    text = "CLIMATERRA",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -150,7 +150,7 @@ fun HomeScreen(
         // Reportes y Estadísticas (Solo Administrador y Observador)
         if (UserSession.canViewReports()) {
             MenuCard(
-                title = "Reportes y estadísticas",
+                title = "Estadísticas y reportes",
                 description = "Generar reportes y visualizar estadísticas del sistema",
                 icon = Icons.Default.Assessment,
                 isEnabled = true,

@@ -352,7 +352,7 @@ fun PantallaSolicitudPendiente(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "• Eliminará su cuenta de REVOCLIMAP\n• Eliminará su usuario del sistema\n• No se puede deshacer",
+                                "• Eliminará su cuenta de CLIMATERRA\n• Eliminará su usuario del sistema\n• No se puede deshacer",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 lineHeight = 20.sp

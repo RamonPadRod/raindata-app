@@ -67,7 +67,7 @@ fun ListaPluviometrosScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Pluviometros") },
+                title = { Text("Pluviómetros") },
                 actions = {
                     IconButton(onClick = { mostrarFiltros = !mostrarFiltros }) {
                         Icon(
@@ -81,7 +81,7 @@ fun ListaPluviometrosScreen(
         floatingActionButton = {
             if (UserSession.isAdmin()) {
                 FloatingActionButton(onClick = onAgregarPluviometro) {
-                    Icon(Icons.Default.Add, contentDescription = "Agregar Pluviómetro")
+                    Icon(Icons.Default.Add, contentDescription = "Agregar pluviómetro")
                 }
             }
         }

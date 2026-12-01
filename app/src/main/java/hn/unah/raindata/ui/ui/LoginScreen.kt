@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
  * 🔐 PANTALLA DE LOGIN MEJORADA - REVOCLIMAP
  * CAMBIOS APLICADOS:
  * ✅ Logos UNAH + Mesa más grandes (80dp móvil, 100dp tablet)
- * ✅ "REVOCLIMAP" y subtítulo con mejor visibilidad (verde oscuro)
+ * ✅ "CLIMATERRA" y subtítulo con mejor visibilidad (verde oscuro)
  * ✅ Botones sociales ELIMINADOS
  * ✅ Checkbox "Recuérdame" FUNCIONAL (guarda email)
  * ✅ Responsividad mejorada en textos
@@ -298,7 +298,7 @@ fun InstitutionalHeaderLogin(
         // Logo institucional único REVOCLIMAP
         LogoImage(
             drawableRes = hn.unah.raindata.R.drawable.logo_mesa_transparente,
-            contentDescription = "Logo REVOCLIMAP",
+            contentDescription = "Logo CLIMATERRA",
             size = logoSize
         )
 
@@ -306,7 +306,7 @@ fun InstitutionalHeaderLogin(
 
         // Nombre REVOCLIMAP con tamaño responsivo
         Text(
-            text = "REVOCLIMAP",
+            text = "CLIMATERRA",
             fontSize = if (isTablet) 36.sp else 28.sp,
             fontWeight = FontWeight.ExtraBold,
             color = RainDataColors.VerdePrincipal,

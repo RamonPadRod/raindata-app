@@ -10,7 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
@@ -77,7 +77,7 @@ fun MainLayout(
                     title = {
                         Text(
                             text = when(currentScreen) {
-                                "HOME" -> "REVOCLIMAP"
+                                "HOME" -> "CLIMATERRA"
                                 "VOLUNTARIOS" -> "Gestión de voluntarios"
                                 "REGISTRO_VOLUNTARIO" -> "Registro de voluntario"
                                 "PLUVIOMETROS" -> "Gestión de pluviómetros"
@@ -85,8 +85,8 @@ fun MainLayout(
                                 "DATOS_METEOROLOGICOS" -> "Datos meteorológicos"
                                 "REGISTRO_DATO_METEOROLOGICO" -> "Registro de dato meteorológico"
                                 "PERFIL" -> "Perfil de usuario"
-                                "ESTADISTICAS" -> "Estadísticas y Reportes"
-                                else -> "REVOCLIMAP"
+                                "ESTADISTICAS" -> "Estadísticas y reportes"
+                                else -> "CLIMATERRA"
                             }
                         )
                     },
@@ -136,15 +136,15 @@ fun MainLayout(
                                 onClick = onNavigateToHome,
                                 modifier = Modifier.weight(1f)
                             )
-                            
+
                             CustomNavigationItem(
                                 icon = Icons.Default.WaterDrop,
-                                label = "Pluvió.",
+                                label = "Pluviómetros",
                                 selected = currentScreen == "PLUVIOMETROS" || currentScreen == "REGISTRO_PLUVIOMETRO",
                                 onClick = onNavigateToPluviometros,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(if (currentScreen == "PLUVIOMETROS" || currentScreen == "REGISTRO_PLUVIOMETRO") 1.6f else 1f)
                             )
-                            
+
                             CustomNavigationItem(
                                 icon = Icons.Default.Cloud,
                                 label = "Clima",
@@ -152,17 +152,17 @@ fun MainLayout(
                                 onClick = onNavigateToDatosMeteorologicos,
                                 modifier = Modifier.weight(1f)
                             )
-                            
+
                             if (UserSession.canViewVoluntarios()) {
                                 CustomNavigationItem(
                                     icon = Icons.Default.People,
-                                    label = "Volunt.",
+                                    label = "Voluntarios",
                                     selected = currentScreen == "VOLUNTARIOS" || currentScreen == "REGISTRO_VOLUNTARIO",
                                     onClick = onNavigateToVoluntarios,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(if (currentScreen == "VOLUNTARIOS" || currentScreen == "REGISTRO_VOLUNTARIO") 1.6f else 1f)
                                 )
                             }
-                            
+
                             CustomNavigationItem(
                                 icon = Icons.Default.Assessment,
                                 label = "Reportes",
@@ -171,7 +171,7 @@ fun MainLayout(
                                 onClick = onNavigateToEstadisticas,
                                 modifier = Modifier.weight(1f)
                             )
-                            
+
                             CustomNavigationItem(
                                 icon = Icons.Default.Person,
                                 label = "Perfil",
@@ -231,7 +231,7 @@ fun DrawerContent(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "REVOCLIMAP",
+                        text = "CLIMATERRA",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -282,7 +282,7 @@ fun DrawerContent(
 
             DrawerMenuItem(
                 icon = Icons.Default.Assessment,
-                title = "Estadísticas y Reportes",
+                title = "Estadísticas y reportes",
                 isSelected = currentScreen == "ESTADISTICAS",
                 isEnabled = true,
                 onClick = onNavigateToEstadisticas
@@ -437,8 +437,7 @@ private fun CustomNavigationItem(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    textAlign = TextAlign.Center
                 )
             }
         }

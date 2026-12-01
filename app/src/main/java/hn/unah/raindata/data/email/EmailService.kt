@@ -81,7 +81,7 @@ object EmailService {
     ): Result<Unit> {
         return enviarEmail(
             destinatario = destinatario,
-            asunto = "¡Bienvenido a REVOCLIMAP!",
+            asunto = "¡Bienvenido a CLIMATERRA!",
             contenidoHTML = EmailTemplates.emailBienvenidaVoluntario(nombreUsuario)
         )
     }
@@ -95,7 +95,7 @@ object EmailService {
     ): Result<Unit> {
         return enviarEmail(
             destinatario = destinatario,
-            asunto = "¡Bienvenido a REVOCLIMAP!",
+            asunto = "¡Bienvenido a CLIMATERRA!",
             contenidoHTML = EmailTemplates.emailBienvenidaObservador(nombreUsuario)
         )
     }

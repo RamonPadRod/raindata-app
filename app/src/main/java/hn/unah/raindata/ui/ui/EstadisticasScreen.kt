@@ -112,16 +112,16 @@ fun EstadisticasScreen(viewModel: EstadisticasViewModel) {
                 // ---- RESUMEN GENERAL ----
                 item {
                     SectionCard(
-                        title = "Resumen General",
+                        title = "Resumen general",
                         icon = Icons.Default.Dashboard
                     ) {
                         val r = estadisticas.resumen
                         MetricGrid(
                             listOf(
-                                Triple(Icons.Default.Dataset, "Total Registros", "${r.totalRegistros}"),
-                                Triple(Icons.Default.WaterDrop, "Precip. Total", "${"%.1f".format(r.precipitacionTotal)} mm"),
-                                Triple(Icons.Default.ShowChart, "Prom./Día", "${"%.1f".format(r.promedioPrecipitacionDia)} mm"),
-                                Triple(Icons.Default.Event, "Día Mayor Lluvia", r.diaMayorPrecipitacion ?: "—")
+                                Triple(Icons.Default.Dataset, "Total de registros", "${r.totalRegistros}"),
+                                Triple(Icons.Default.WaterDrop, "Precipitación total", "${"%.1f".format(r.precipitacionTotal)} mm"),
+                                Triple(Icons.Default.ShowChart, "Promedio por día", "${"%.1f".format(r.promedioPrecipitacionDia)} mm"),
+                                Triple(Icons.Default.Event, "Día con mayor lluvia", r.diaMayorPrecipitacion ?: "—")
                             )
                         )
                     }
@@ -258,10 +258,10 @@ fun EstadisticasScreen(viewModel: EstadisticasViewModel) {
                         } else {
                             MetricGrid(
                                 listOf(
-                                    Triple(Icons.Default.KeyboardArrowUp, "Temp. Máx. Abs.", r.temperaturaMaximaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—"),
-                                    Triple(Icons.Default.KeyboardArrowDown, "Temp. Mín. Abs.", r.temperaturaMinimaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—"),
-                                    Triple(Icons.Default.ThermostatAuto, "Prom. Máximas", r.promedioTemperaturaMaxima?.let { "${"%.1f".format(it)}°C" } ?: "—"),
-                                    Triple(Icons.Default.AcUnit, "Prom. Mínimas", r.promedioTemperaturaMinima?.let { "${"%.1f".format(it)}°C" } ?: "—")
+                                    Triple(Icons.Default.KeyboardArrowUp, "Temperatura máxima absoluta", r.temperaturaMaximaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—"),
+                                    Triple(Icons.Default.KeyboardArrowDown, "Temperatura mínima absoluta", r.temperaturaMinimaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—"),
+                                    Triple(Icons.Default.ThermostatAuto, "Promedio de máximas", r.promedioTemperaturaMaxima?.let { "${"%.1f".format(it)}°C" } ?: "—"),
+                                    Triple(Icons.Default.AcUnit, "Promedio de mínimas", r.promedioTemperaturaMinima?.let { "${"%.1f".format(it)}°C" } ?: "—")
                                 )
                             )
                         }
@@ -316,7 +316,7 @@ fun EstadisticasScreen(viewModel: EstadisticasViewModel) {
                 // ---- EXPORTACIÓN (solo Admin) ----
                 if (UserSession.isAdmin()) {
                     item {
-                        SectionCard(title = "Exportar Reporte", icon = Icons.Default.FileDownload) {
+                        SectionCard(title = "Exportar reporte", icon = Icons.Default.FileDownload) {
                             if (isLoading) {
                                 Row(
                                     Modifier.fillMaxWidth(),

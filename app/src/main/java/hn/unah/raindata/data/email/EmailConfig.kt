@@ -11,6 +11,6 @@ object EmailConfig {
     const val EMAIL_FROM_NAME = "Mesa Agroclimática de El Paraíso"
 
     // Información de la app
-    const val APP_NAME = "REVOCLIMAP"
+    const val APP_NAME = "CLIMATERRA"
     const val APP_LINK = "https://revoclimap.app" // ← Puedes cambiar esto después
 }

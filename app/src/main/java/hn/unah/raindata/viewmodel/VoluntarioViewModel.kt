@@ -8,6 +8,7 @@ import hn.unah.raindata.data.database.entities.Pluviometro
 import hn.unah.raindata.data.database.entities.Voluntario
 import hn.unah.raindata.data.repository.PluviometroRepository
 import hn.unah.raindata.data.repository.VoluntarioRepository
+import hn.unah.raindata.data.utils.DepartamentosHonduras
 import hn.unah.raindata.data.utils.NetworkMonitor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -168,6 +169,20 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val error = validarFormularioVoluntario(voluntario)
+        if (error != null) {
+            onError(error)
+            return
+        }
+        persistirVoluntario(voluntario, onSuccess, onError)
+    }
+
+    // La aprobación/rechazo de usuarios existentes conserva su flujo original.
+    private fun persistirVoluntario(
+        voluntario: Voluntario,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         viewModelScope.launch {
             try {
                 _isLoading.value = true
@@ -239,7 +254,28 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        guardarVoluntario(voluntario, onSuccess, onError)
+        persistirVoluntario(voluntario, onSuccess, onError)
+    }
+
+    // Comprueba los valores reales antes de insertar el formulario en Room/Firestore.
+    private fun validarFormularioVoluntario(voluntario: Voluntario): String? {
+        validarNombre(voluntario.nombre)?.let { return it }
+        when (voluntario.tipo_documento) {
+            "DNI" -> validarDNI(voluntario.cedula.orEmpty())?.let { return it }
+            "Pasaporte" -> validarPasaporte(voluntario.pasaporte.orEmpty())?.let { return it }
+            else -> return "Seleccione un tipo de documento"
+        }
+        validarTelefono(voluntario.telefono.orEmpty())?.let { return it }
+        validarCorreo(voluntario.email)?.let { return it }
+        validarDireccion(voluntario.direccion)?.let { return it }
+        validarDepartamento(voluntario.departamento)?.let { return it }
+        validarMunicipio(voluntario.municipio)?.let { return it }
+        validarAldea(voluntario.aldea)?.let { return it }
+        validarCaserioBarrioColonia(voluntario.caserio_barrio_colonia)?.let { return it }
+        validarObservaciones(voluntario.observaciones.orEmpty())?.let { return it }
+        validarFechaNacimiento(voluntario.fecha_nacimiento.orEmpty())?.let { return it }
+        validarGenero(voluntario.genero.orEmpty())?.let { return it }
+        return validarTipoUsuario(voluntario.tipo_usuario, false)
     }
 
     // ===== VALIDACIONES (RESTORED) =====
@@ -252,9 +288,32 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun validarDNI(valor: String): String? {
         if (valor.isBlank()) return "El DNI es obligatorio"
-        val cleanDni = valor.replace("-", "")
+        val cleanDni = limpiarDNI(valor)
         if (cleanDni.length != 13) return "Debe tener 13 dígitos"
-        if (!cleanDni.all { it.isDigit() }) return "Solo números"
+        if (!cleanDni.all { it in '0'..'9' }) return "Solo números"
+
+        val codigo = cleanDni.substring(0, 4)
+        val codigoDepto = codigo.substring(0, 2).toInt()
+        val codigoMunicipio = codigo.substring(2, 4)
+        // Códigos especiales reconocidos por el RNP (La Gaceta 36,876).
+        val especial = codigo in setOf("0880", "0890", "1292")
+        if (!especial) {
+            // Las reinscripciones históricas pueden sumar 20 al código departamental.
+            val deptoBase = if (codigoDepto in 21..38) codigoDepto - 20 else codigoDepto
+            val departamento = DepartamentosHonduras.codigosDepartamentos.entries
+                .firstOrNull { it.value.toInt() == deptoBase }?.key
+                ?: return "Código de departamento no válido"
+            if (DepartamentosHonduras.codigosMunicipios[departamento]
+                    ?.containsValue(codigoMunicipio) != true) {
+                return "Código de municipio no válido para el departamento"
+            }
+        }
+
+        val anio = cleanDni.substring(4, 8).toInt()
+        if (anio !in 1..Calendar.getInstance().get(Calendar.YEAR)) {
+            return "Año de inscripción no válido"
+        }
+        if (cleanDni.substring(8) == "00000") return "Correlativo no válido"
         return null
     }
 
@@ -266,8 +325,10 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
 
     fun validarTelefono(valor: String): String? {
         if (valor.isBlank()) return "El teléfono es obligatorio"
-        val clean = valor.replace("-", "")
+        val clean = limpiarTelefono(valor)
         if (clean.length != 8) return "Debe tener 8 dígitos"
+        if (!clean.all { it in '0'..'9' }) return "Solo números"
+        if (clean.first() !in "2389") return "Debe empezar con 2, 3, 8 o 9"
         return null
     }
 
@@ -333,7 +394,7 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
         val nacimiento = sdf.parse(fechaNacimiento) ?: return 0
         val hoy = Calendar.getInstance()
         val cumple = Calendar.getInstance().apply { time = nacimiento }
-        
+
         var edad = hoy.get(Calendar.YEAR) - cumple.get(Calendar.YEAR)
         if (hoy.get(Calendar.DAY_OF_YEAR) < cumple.get(Calendar.DAY_OF_YEAR)) {
             edad--
@@ -342,7 +403,7 @@ class VoluntarioViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun limpiarDNI(dni: String): String {
-        return dni.replace("-", "").trim()
+        return dni.replace("-", "").replace(" ", "").trim()
     }
 
     fun limpiarTelefono(telefono: String): String {

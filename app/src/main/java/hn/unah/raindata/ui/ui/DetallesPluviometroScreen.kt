@@ -319,7 +319,7 @@ fun DetallesPluviometroScreen(
 
                     pluviometro.fecha_creacion?.let { date ->
                         DetailRow(
-                            label = "Fecha de Creación",
+                            label = "Fecha de creación",
                             value = dateFormat.format(date),
                             icon = Icons.Default.CalendarToday
                         )

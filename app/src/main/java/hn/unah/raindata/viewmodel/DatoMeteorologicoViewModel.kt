@@ -28,8 +28,8 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 /**
  * ✅ VIEWMODEL DE DATOS METEOROLÓGICOS - MODO OFFLINE REPOSITORY
@@ -155,7 +155,7 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
 
             if (!rememberMe || email.isBlank() || pass.isBlank()) {
                 android.util.Log.w("DatoMeteorologicoVM", "⚠️ No hay credenciales guardadas para re-autenticación. " +
-                    "El usuario deberá iniciar sesión manualmente.")
+                        "El usuario deberá iniciar sesión manualmente.")
                 return false
             }
 
@@ -248,6 +248,10 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+        validarDatoAntesDeGuardar(dato)?.let { error ->
+            onError(error)
+            return
+        }
         viewModelScope.launch {
             try {
                 _isLoading.value = true
@@ -266,6 +270,10 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+        validarDatoAntesDeGuardar(dato)?.let { error ->
+            onError(error)
+            return
+        }
         viewModelScope.launch {
             try {
                 _isLoading.value = true
@@ -300,37 +308,55 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
     // ===== MÉTODOS DE VALIDACIÓN (RESTORED) =====
     fun validarFechaLectura(fecha: String): String? {
         if (fecha.isBlank()) return "La fecha es obligatoria"
+        if (!Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(fecha)) {
+            return "Formato inválido (AAAA-MM-DD)"
+        }
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-            sdf.isLenient = false
-            val date = sdf.parse(fecha)
-            val cal = Calendar.getInstance()
-            val hoy = cal.time
-            
-            cal.add(Calendar.DAY_OF_YEAR, -7)
-            val haceSieteDias = cal.time
-            
-            if (date.after(hoy)) return "La fecha no puede ser futura"
-            if (date.before(haceSieteDias)) return "No puede registrar datos de hace más de 7 días"
-            
-            null
-        } catch (e: Exception) {
-            "Formato inválido (yyyy-MM-dd)"
+            val date = LocalDate.parse(fecha)
+            val hoy = LocalDate.now()
+            when {
+                date.isAfter(hoy) -> "La fecha no puede ser futura"
+                date.isBefore(hoy.minusDays(7)) -> "No puede registrar datos de hace más de 7 días"
+                else -> null
+            }
+        } catch (_: DateTimeParseException) {
+            "Fecha no válida"
         }
     }
 
+    // El almacenamiento sigue utilizando la hora de 24 horas (HH:mm).
     fun validarHora(hora: String): String? {
         if (hora.isBlank()) return "La hora es obligatoria"
-        return try {
-            val parts = hora.split(":")
-            if (parts.size != 2) return "Formato inválido (HH:mm)"
-            val h = parts[0].toInt()
-            val m = parts[1].toInt()
-            if (h !in 0..23 || m !in 0..59) return "Hora inválida"
-            null
-        } catch (e: Exception) {
-            "Formato inválido"
+        if (!Regex("[0-9]{2}:[0-9]{2}").matches(hora)) return "Formato inválido (HH:mm)"
+        val h = hora.substring(0, 2).toInt()
+        val m = hora.substring(3, 5).toInt()
+        return if (h in 0..23 && m in 0..59) null else "Hora inválida"
+    }
+
+    // Segunda comprobación: se ejecuta antes de guardar o actualizar en Room/Firestore.
+    private fun validarDatoAntesDeGuardar(dato: DatoMeteorologico): String? {
+        if (dato.voluntario_uid.isBlank()) return "Debe seleccionar un voluntario"
+        if (dato.pluviometro_id.isBlank()) return "Debe seleccionar un pluviómetro"
+        validarFechaLectura(dato.fecha_lectura)?.let { return it }
+        validarHora(dato.hora_lectura)?.let { return it }
+
+        // Los valores ya convertidos se guardan en milímetros, no en pulgadas.
+        // Se usa una representación decimal sin ceros sobrantes ni notación científica.
+        fun textoNumerico(numero: Double?): String = when {
+            numero == null -> ""
+            !numero.isFinite() -> numero.toString()
+            else -> BigDecimal.valueOf(numero).stripTrailingZeros().toPlainString()
         }
+
+        val minima = textoNumerico(dato.temperatura_minima)
+        val maxima = textoNumerico(dato.temperatura_maxima)
+        validarPrecipitacion(textoNumerico(dato.precipitacion), "mm")?.let { return it }
+        validarHumedadRelativa(textoNumerico(dato.humedad_relativa))?.let { return it }
+        validarTemperaturaMinima(minima)?.let { return it }
+        validarTemperaturaMaxima(maxima)?.let { return it }
+        validarCoherenciaTemperaturas(minima, maxima)?.let { return it }
+        validarCondicionesDia(dato.condiciones_dia.split("|").filter { it.isNotBlank() })?.let { return it }
+        return validarObservaciones(dato.observaciones.orEmpty())
     }
 
     /**
@@ -344,11 +370,14 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
     fun validarPrecipitacion(valor: String, unidad: String = "mm"): String? {
         if (valor.isBlank()) return "La precipitación es obligatoria"
         val p = valor.toDoubleOrNull() ?: return "Debe ser un número"
+        if (!p.isFinite()) return "Debe ser un número válido"
         if (p < 0) return "No se permiten valores negativos"
         // Validar máximo 2 decimales
         val partes = valor.split(".")
         if (partes.size > 1 && partes[1].length > 2) return "Máximo 2 decimales permitidos"
+        if (BigDecimal.valueOf(p).stripTrailingZeros().scale() > 2) return "Máximo 2 decimales permitidos"
         if (unidad == "pulgadas") {
+            if (p > 20.0) return "Máximo 19.68 pulgadas (500 mm)"
             val enMm = pulgadasAMilimetros(p)
             if (enMm > 500.0) return "Máximo 19.68 pulgadas (500 mm)"
         } else {
@@ -363,16 +392,19 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
     fun validarHumedadRelativa(valor: String): String? {
         if (valor.isBlank()) return null // Opcional
         val h = valor.toDoubleOrNull() ?: return "Debe ser un número"
+        if (!h.isFinite()) return "Debe ser un número válido"
         if (h < 0) return "No se permiten valores negativos"
         if (h > 100) return "La humedad no puede superar 100 %"
         val partes = valor.split(".")
         if (partes.size > 1 && partes[1].length > 1) return "Máximo 1 decimal permitido"
+        if (BigDecimal.valueOf(h).stripTrailingZeros().scale() > 1) return "Máximo 1 decimal permitido"
         return null
     }
 
     fun validarTemperaturaMaxima(valor: String): String? {
         if (valor.isBlank()) return null // Opcional
         val t = valor.toDoubleOrNull() ?: return "Debe ser un número"
+        if (!t.isFinite()) return "Debe ser un número válido"
         if (t < 10 || t > 50) return "Rango válido: 10°C - 50°C"
         return null
     }
@@ -380,6 +412,7 @@ class DatoMeteorologicoViewModel(application: Application) : AndroidViewModel(ap
     fun validarTemperaturaMinima(valor: String): String? {
         if (valor.isBlank()) return null // Opcional
         val t = valor.toDoubleOrNull() ?: return "Debe ser un número"
+        if (!t.isFinite()) return "Debe ser un número válido"
         if (t < -5 || t > 40) return "Rango válido: -5°C - 40°C"
         return null
     }

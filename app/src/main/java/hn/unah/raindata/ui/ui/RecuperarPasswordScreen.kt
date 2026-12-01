@@ -249,7 +249,7 @@ fun RecuperarPasswordSolicitud(
         // ✅ SIN LOGOS, SIN REVOCLIMAP - Solo título directo
 
         Text(
-            text = "¿Olvidaste tu Contraseña?",
+            text = "¿Olvidaste tu contraseña?",
             fontSize = if (isSmallPhone) 24.sp else 26.sp,
             fontWeight = FontWeight.Bold,
             color = RainDataColors.VerdePrincipal,

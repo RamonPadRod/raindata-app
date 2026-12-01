@@ -50,7 +50,7 @@ private class FooterPageEvent(private val fechaGeneracion: String) : PdfPageEven
 
     override fun onEndPage(writer: PdfWriter, document: Document) {
         val cb = writer.directContent
-        val leftText = "REVOCLIMAP · Mesa Agroclimática de El Paraíso — $fechaGeneracion"
+        val leftText = "CLIMATERRA · Mesa Agroclimática de El Paraíso — $fechaGeneracion"
         val rightText = "Página ${writer.pageNumber}"
 
         val y = document.bottom() - 15f
@@ -169,7 +169,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
         withContext(Dispatchers.IO) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val fechaGeneracion = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
-            val fileName = "revoclimap_reporte_$timestamp.xlsx"
+            val fileName = "climaterra_reporte_$timestamp.xlsx"
             val filtroActual = _filtro.value
 
             val outputStream: OutputStream
@@ -191,7 +191,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
             }
 
             outputStream.use { os ->
-                val wb = Workbook(os, "REVOCLIMAP", "1.0")
+                val wb = Workbook(os, "CLIMATERRA", "1.0")
                 val ws = wb.newWorksheet("Datos Meteorológicos")
 
                 // Anchos de columna ajustados para no cortar encabezados ni fechas
@@ -213,7 +213,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
                     .set()
 
                 // Fila 1: Subtítulo REVOCLIMAP
-                ws.value(1, 0, "REVOCLIMAP — Red de Voluntarios Climáticos de El Paraíso")
+                ws.value(1, 0, "CLIMATERRA — Red de voluntarios climáticos de El Paraíso")
                 ws.range(1, 0, 1, 10).merge()
                 ws.range(1, 0, 1, 10).style()
                     .fontColor("757575")
@@ -239,8 +239,8 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
                 // Fila 4: Encabezados de la tabla con fondo verde medio, texto blanco, negrita y centrados
                 val headers = listOf(
                     "Pluviómetro", "Voluntario", "Fecha Lectura", "Hora Lectura",
-                    "Precipitación (mm)", "Temp. Máx (°C)", "Temp. Mín (°C)",
-                    "Humedad (%)", "Condiciones", "Observaciones", "Fecha Registro"
+                    "Precipitación (mm)", "Temp. máx. (°C)", "Temp. mín. (°C)",
+                    "Humedad (%)", "Condiciones", "Observaciones", "Fecha de registro"
                 )
                 headers.forEachIndexed { col, header ->
                     ws.value(4, col, header)
@@ -367,7 +367,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
         withContext(Dispatchers.IO) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val fechaGeneracion = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
-            val fileName = "revoclimap_reporte_$timestamp.pdf"
+            val fileName = "climaterra_reporte_$timestamp.pdf"
             val baos = ByteArrayOutputStream()
 
             // Paleta institucional
@@ -435,7 +435,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
                 verticalAlignment = Element.ALIGN_MIDDLE
                 paddingLeft = 6f
                 addElement(Paragraph("MESA AGROCLIMÁTICA DE EL PARAÍSO", fontMesa))
-                addElement(Paragraph("REVOCLIMAP — Red de Voluntarios Climáticos de El Paraíso", fontRevoclimapSub))
+                addElement(Paragraph("CLIMATERRA — Red de voluntarios climáticos de El Paraíso", fontRevoclimapSub))
             }
             headerTable.addCell(textHeaderCell)
             document.add(headerTable)
@@ -474,8 +474,8 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
             bannerTable.addCell(bannerCell)
             document.add(bannerTable)
 
-            // 4. Resumen General
-            val tituloResumen = Paragraph("Resumen General", fontSeccion).apply {
+            // 4. Resumen general
+            val tituloResumen = Paragraph("Resumen general", fontSeccion).apply {
                 spacingAfter = 6f
             }
             document.add(tituloResumen)
@@ -507,13 +507,13 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
 
             addResumenRow("Total de registros:", "${stats.resumen.totalRegistros}")
             addResumenRow("Precipitación total:", "${"%.2f".format(stats.resumen.precipitacionTotal)} mm")
-            addResumenRow("Promedio precipitación/día:", "${"%.2f".format(stats.resumen.promedioPrecipitacionDia)} mm")
+            addResumenRow("Promedio de precipitación por día:", "${"%.2f".format(stats.resumen.promedioPrecipitacionDia)} mm")
             addResumenRow("Día con mayor lluvia:", stats.resumen.diaMayorPrecipitacion ?: "—")
-            addResumenRow("Temperatura máxima abs.:", stats.resumen.temperaturaMaximaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—")
-            addResumenRow("Temperatura mínima abs.:", stats.resumen.temperaturaMinimaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—")
+            addResumenRow("Temperatura máxima absoluta:", stats.resumen.temperaturaMaximaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—")
+            addResumenRow("Temperatura mínima absoluta:", stats.resumen.temperaturaMinimaAbsoluta?.let { "${"%.1f".format(it)}°C" } ?: "—")
             addResumenRow("Humedad relativa promedio:", stats.resumen.humedadPromedio?.let { "${"%.1f".format(it)} %" } ?: "—")
-            addResumenRow("Pluviómetro más activo:", stats.pluvioMasActivo?.let { "${it.registro} (${it.totalRegistros} reg.)" } ?: "—")
-            addResumenRow("Voluntario con más registros:", stats.voluntarioTop?.let { "${it.nombre} (${it.totalRegistros} reg.)" } ?: "—")
+            addResumenRow("Pluviómetro más activo:", stats.pluvioMasActivo?.let { "${it.registro} (${it.totalRegistros} registros)" } ?: "—")
+            addResumenRow("Voluntario con más registros:", stats.voluntarioTop?.let { "${it.nombre} (${it.totalRegistros} registros)" } ?: "—")
 
             document.add(resumenTable)
 
@@ -529,7 +529,7 @@ class EstadisticasViewModel(application: Application) : AndroidViewModel(applica
                 headerRows = 1
             }
 
-            val headers = listOf("Pluviómetro", "Voluntario", "Fecha", "Hora", "Precip. (mm)", "T.Máx", "T.Mín", "Humedad (%)", "Condiciones")
+            val headers = listOf("Pluviómetro", "Voluntario", "Fecha", "Hora", "Precip. (mm)", "T. máx.", "T. mín.", "Humedad (%)", "Condiciones")
             headers.forEach { h ->
                 val cell = PdfPCell(Phrase(h, fontTablaHeader)).apply {
                     backgroundColor = colorVerdeOscuro

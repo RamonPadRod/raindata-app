@@ -31,7 +31,7 @@ fun DetallesDatoMeteorologicoScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Detalles del Registro") },
+                title = { Text("Detalles del registro") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Volver")
@@ -115,13 +115,13 @@ fun DetallesDatoMeteorologicoScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     DetailRow(
-                        label = "Fecha de Lectura",
+                        label = "Fecha de lectura",
                         value = dato.fecha_lectura,
                         icon = Icons.Default.Today
                     )
 
                     DetailRow(
-                        label = "Hora de Lectura",
+                        label = "Hora de lectura",
                         value = dato.hora_lectura,
                         icon = Icons.Default.AccessTime
                     )
@@ -129,13 +129,13 @@ fun DetallesDatoMeteorologicoScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     DetailRow(
-                        label = "Fecha de Registro",
+                        label = "Fecha de registro",
                         value = dato.fecha_registro,
                         icon = Icons.Default.EventNote
                     )
 
                     DetailRow(
-                        label = "Hora de Registro",
+                        label = "Hora de registro",
                         value = dato.hora_registro,
                         icon = Icons.Default.Schedule
                     )
@@ -291,7 +291,7 @@ fun DetallesDatoMeteorologicoScreen(
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                text = "Humedad Relativa",
+                                text = "Humedad relativa",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -316,7 +316,7 @@ fun DetallesDatoMeteorologicoScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Condiciones del Día",
+                            text = "Condiciones del día",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )

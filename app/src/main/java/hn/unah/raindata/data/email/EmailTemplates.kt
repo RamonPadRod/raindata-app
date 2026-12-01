@@ -14,7 +14,7 @@ object EmailTemplates {
     private fun baseTemplate(
         titulo: String,
         contenido: String,
-        textoBoton: String = "Abrir REVOCLIMAP",
+        textoBoton: String = "Abrir CLIMATERRA",
         mostrarBoton: Boolean = true
     ): String {
         return """
@@ -80,7 +80,7 @@ object EmailTemplates {
                                 Red Comunitaria de Observadores del Clima
                             </p>
                             <p style="margin: 0; color: #757575; font-size: 12px; font-style: italic;">
-                                CIENCIA CLIMÁTICA AL SERVICIO DEL CAMPO Y LA COMUNIDAD
+                                Las comunidades observan. El territorio informa. La ciencia orienta.
                             </p>
                             
                             <!-- Logo pequeño al pie -->
@@ -94,7 +94,7 @@ object EmailTemplates {
                 
                 <!-- TEXTO LEGAL PEQUEÑO -->
                 <p style="margin-top: 20px; color: #9e9e9e; font-size: 12px; text-align: center; max-width: 600px;">
-                    Este es un correo automático de ${EmailConfig.APP_NAME}. Por favor no respondas a este mensaje.
+                    Este es un correo automático de ${EmailConfig.APP_NAME}. Por favor, no responda a este mensaje.
                 </p>
             </td>
         </tr>
@@ -131,9 +131,9 @@ object EmailTemplates {
         """
 
         return baseTemplate(
-            titulo = "¡Bienvenido a REVOCLIMAP!",
+            titulo = "¡Bienvenido a CLIMATERRA!",
             contenido = contenido,
-            textoBoton = "Abrir REVOCLIMAP"
+            textoBoton = "Abrir CLIMATERRA"
         )
     }
 
@@ -164,9 +164,9 @@ object EmailTemplates {
         """
 
         return baseTemplate(
-            titulo = "¡Bienvenido a REVOCLIMAP!",
+            titulo = "¡Bienvenido a CLIMATERRA!",
             contenido = contenido,
-            textoBoton = "Abrir REVOCLIMAP"
+            textoBoton = "Abrir CLIMATERRA"
         )
     }
 

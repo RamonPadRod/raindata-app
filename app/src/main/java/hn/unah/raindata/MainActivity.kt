@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
                                 pantallaActual = Pantalla.LISTA_VOLUNTARIOS
                                 voluntarioViewModel.resetSubPantalla()
                             } else {
+                                voluntarioViewModel.limpiarDraft()
                                 authViewModel.cerrarSesion()
                                 pantallaActual = Pantalla.LOGIN
                             }
@@ -249,6 +250,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     } else {
+                                        voluntarioViewModel.limpiarDraft()
                                         emailRegistrado = ""
                                         firebaseUidRegistrado = firebaseUid
                                         pantallaActual = Pantalla.REGISTRO_VOLUNTARIO
@@ -263,7 +265,10 @@ class MainActivity : ComponentActivity() {
                     Pantalla.REGISTRO -> {
                         RegistroScreen(
                             authViewModel = authViewModel,
-                            onRegistroExitoso = { firebaseUid, email ->
+                            voluntarioViewModel = voluntarioViewModel,
+                            onRegistroExitoso = { firebaseUid, email, nombreCompleto ->
+                                voluntarioViewModel.limpiarDraft()
+                                voluntarioViewModel.setNombreDraft(nombreCompleto)
                                 emailRegistrado = email
                                 firebaseUidRegistrado = firebaseUid
                                 pantallaActual = Pantalla.REGISTRO_VOLUNTARIO
@@ -352,7 +357,7 @@ class MainActivity : ComponentActivity() {
 
                                                         Toast.makeText(
                                                             this@MainActivity,
-                                                            "⚠️ Solicitud cancelada, pero hubo un problema. Por favor no vuelvas a usar este correo.",
+                                                            "⚠️ Solicitud cancelada, pero hubo un problema. Por favor, no vuelva a usar este correo.",
                                                             Toast.LENGTH_LONG
                                                         ).show()
 

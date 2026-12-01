@@ -17,6 +17,36 @@ import hn.unah.raindata.data.session.UserSession
 import hn.unah.raindata.viewmodel.VoluntarioViewModel
 import kotlinx.coroutines.launch
 
+// Normalizar únicamente los textos usados en la búsqueda; no modificar los datos guardados.
+private fun normalizarBusquedaVoluntario(texto: String): String =
+    java.text.Normalizer.normalize(texto, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase(java.util.Locale.ROOT)
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+private fun coincideBusquedaVoluntario(voluntario: Voluntario, consulta: String): Boolean {
+    val busqueda = normalizarBusquedaVoluntario(consulta)
+    if (busqueda.isBlank()) return true
+
+    val campos = listOf(
+        voluntario.nombre, voluntario.cedula.orEmpty(), voluntario.pasaporte.orEmpty(),
+        voluntario.telefono.orEmpty(), voluntario.departamento, voluntario.municipio,
+        voluntario.aldea, voluntario.caserio_barrio_colonia, voluntario.direccion,
+        "${voluntario.municipio}, ${voluntario.departamento}"
+    )
+    if (campos.any { normalizarBusquedaVoluntario(it).contains(busqueda) }) return true
+
+    // Buscar documentos y teléfonos con o sin guiones y espacios.
+    val numero = consulta.filter { it in '0'..'9' }
+    if (numero.isNotEmpty() && consulta.all { it in '0'..'9' || it.isWhitespace() || it == '-' }) {
+        if (listOf(voluntario.cedula, voluntario.telefono).any { campo ->
+                campo.orEmpty().filter { it in '0'..'9' }.contains(numero)
+            }) return true
+    }
+    return false
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListaVoluntariosScreen(
@@ -33,10 +63,10 @@ fun ListaVoluntariosScreen(
     var noPermissionMessage by remember { mutableStateOf("") }
 
     var query by remember { mutableStateOf("") }
-    val voluntariosFiltrados = if (query.isBlank()) voluntarios else voluntarios.filter {
-        it.nombre.contains(query, ignoreCase = true) ||
-                it.aldea.contains(query, ignoreCase = true) ||
-                it.municipio.contains(query, ignoreCase = true)
+    val voluntariosFiltrados = remember(voluntarios, query) {
+        if (query.isBlank()) voluntarios else voluntarios.filter {
+            coincideBusquedaVoluntario(it, query)
+        }
     }
 
     // ✅ NUEVO: Contar solicitudes pendientes
@@ -127,7 +157,8 @@ fun ListaVoluntariosScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Buscar voluntario...") },
+                label = { Text("Buscar voluntario") },
+                supportingText = { Text("Nombre, DNI, pasaporte, teléfono o ubicación") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -152,11 +183,11 @@ fun ListaVoluntariosScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "No hay voluntarios registrados",
+                        text = if (query.isBlank()) "No hay voluntarios registrados" else "No se encontraron coincidencias",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (UserSession.canCreateVoluntarios()) {
+                    if (query.isBlank() && UserSession.canCreateVoluntarios()) {
                         Text(
                             text = "Presiona el botón + para agregar el primer voluntario",
                             style = MaterialTheme.typography.bodyMedium,
@@ -488,64 +519,64 @@ fun VoluntarioCard(
                     }
                 }
             }
-            }
+        }
 
-            // ✅ BOTONES DE APROBAR/RECHAZAR ABAJO
-            if (canApprove &&
-                voluntario.tipo_usuario == "Administrador" &&
-                voluntario.estado_aprobacion == "Pendiente") {
+        // ✅ BOTONES DE APROBAR/RECHAZAR ABAJO
+        if (canApprove &&
+            voluntario.tipo_usuario == "Administrador" &&
+            voluntario.estado_aprobacion == "Pendiente") {
 
-                Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { showAprobarDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
                 ) {
-                    Button(
-                        onClick = { showAprobarDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Aprobar", style = MaterialTheme.typography.labelMedium)
-                    }
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Aprobar", style = MaterialTheme.typography.labelMedium)
+                }
 
-                    OutlinedButton(
-                        onClick = { showRechazarDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            "Rechazar",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
+                OutlinedButton(
+                    onClick = { showRechazarDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        "Rechazar",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
+    }
 
     // ✅ Diálogo de aprobación
     if (showAprobarDialog) {

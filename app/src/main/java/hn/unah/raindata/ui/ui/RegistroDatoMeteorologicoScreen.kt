@@ -12,6 +12,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.LocalContext
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
 import androidx.compose.ui.unit.dp
 import hn.unah.raindata.data.database.entities.DatoMeteorologico
 import hn.unah.raindata.data.database.entities.Pluviometro
@@ -23,6 +34,160 @@ import hn.unah.raindata.viewmodel.VoluntarioViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+
+// Funciones compartidas por los formularios de registro y edición.
+internal fun digitosLectura(texto: String): String = texto.filter { it in '0'..'9' }
+
+internal fun fechaLecturaFormateada(raw: String): String = buildString {
+    raw.forEachIndexed { i, c ->
+        if (i == 4 || i == 6) append('-')
+        append(c)
+    }
+}
+
+internal fun ajustarFechaLectura(anterior: String, entrada: String): String {
+    if (entrada.any { it !in '0'..'9' && it != '-' }) return anterior
+    var raw = digitosLectura(entrada)
+    if (raw.length > 8) return anterior
+    val agregaAlFinal = raw.length == anterior.length + 1 && raw.startsWith(anterior)
+    if (agregaAlFinal && raw.length == 5 && raw.last() in '2'..'9') {
+        raw = raw.dropLast(1) + "0" + raw.last()
+    }
+    if (raw.length >= 6 && raw.substring(4, 6).toInt() !in 1..12) return anterior
+    if (raw.length >= 6) {
+        val dias = runCatching { YearMonth.of(raw.substring(0, 4).toInt(), raw.substring(4, 6).toInt()).lengthOfMonth() }.getOrDefault(31)
+        if (agregaAlFinal && raw.length == 7 && raw.last().digitToInt() > dias / 10) {
+            raw = raw.dropLast(1) + "0" + raw.last()
+        }
+        if (raw.length == 8 && raw.substring(6, 8).toInt() !in 1..dias) return anterior
+    }
+    return raw
+}
+
+internal fun ajustarHoraLectura(anterior: String, entrada: String): String {
+    if (entrada.any { it !in '0'..'9' && it != ':' }) return anterior
+    var raw = digitosLectura(entrada)
+    if (raw.length > 4) return anterior
+    if (anterior.isEmpty() && raw.length == 1 && raw[0] in '2'..'9') raw = "0$raw"
+    if (raw.length == 1 && raw[0] !in '0'..'1') return anterior
+    if (raw.length >= 2 && raw.substring(0, 2).toInt() !in 1..12) return anterior
+    if (raw.length >= 3 && raw[2] !in '0'..'5') return anterior
+    return raw
+}
+
+internal fun horaManualDesde24(hora: String): String {
+    val t = runCatching { LocalTime.parse(hora) }.getOrNull() ?: return ""
+    val h = if (t.hour % 12 == 0) 12 else t.hour % 12
+    return h.toString().padStart(2, '0') + t.minute.toString().padStart(2, '0')
+}
+
+internal fun esPmLectura(hora: String): Boolean =
+    (runCatching { LocalTime.parse(hora).hour }.getOrNull() ?: 0) >= 12
+
+internal fun hora24DesdeLectura(raw: String, pm: Boolean): String {
+    if (!Regex("[0-9]{4}").matches(raw)) return ""
+    val h = raw.substring(0, 2).toInt()
+    val m = raw.substring(2, 4).toInt()
+    if (h !in 1..12 || m !in 0..59) return ""
+    val hora24 = h % 12 + if (pm) 12 else 0
+    return hora24.toString().padStart(2, '0') + ":" + m.toString().padStart(2, '0')
+}
+
+// La máscara solo afecta a la presentación; conserva una posición de cursor válida.
+private class MascaraLectura(private val cortes: Set<Int>, private val separador: Char) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val salida = buildString {
+            raw.forEachIndexed { i, c ->
+                append(c)
+                if (i + 1 in cortes) append(separador)
+            }
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int = offset + cortes.count { it <= offset }
+            override fun transformedToOriginal(offset: Int): Int =
+                salida.take(offset).count { it != separador }.coerceIn(0, raw.length)
+        }
+        return TransformedText(AnnotatedString(salida), mapping)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CampoFechaLectura(
+    fecha: String,
+    onFechaChange: (String) -> Unit,
+    error: String?
+) {
+    val context = LocalContext.current
+    val raw = digitosLectura(fecha).take(8)
+    OutlinedTextField(
+        value = raw,
+        onValueChange = { onFechaChange(fechaLecturaFormateada(ajustarFechaLectura(raw, it))) },
+        visualTransformation = MascaraLectura(setOf(4, 6), '-'),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        label = { Text("Fecha de lectura (AAAA-MM-DD) *") },
+        placeholder = { Text("AAAA-MM-DD") },
+        trailingIcon = {
+            IconButton(onClick = {
+                val hoy = LocalDate.now()
+                val minima = hoy.minusDays(7)
+                val inicial = runCatching { LocalDate.parse(fecha) }.getOrNull()
+                    ?.takeIf { !it.isBefore(minima) && !it.isAfter(hoy) } ?: hoy
+                val dialogo = DatePickerDialog(context, { _, anio, mes, dia ->
+                    onFechaChange(LocalDate.of(anio, mes + 1, dia).toString())
+                }, inicial.year, inicial.monthValue - 1, inicial.dayOfMonth)
+                val zona = ZoneId.systemDefault()
+                dialogo.datePicker.minDate = minima.atStartOfDay(zona).toInstant().toEpochMilli()
+                dialogo.datePicker.maxDate = hoy.plusDays(1).atStartOfDay(zona).toInstant().toEpochMilli() - 1
+                dialogo.show()
+            }) { Icon(Icons.Default.CalendarToday, contentDescription = "Seleccionar fecha") }
+        },
+        isError = error != null,
+        supportingText = { Text(error ?: "Desde hace 7 días hasta hoy") },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CampoHoraLectura(
+    horaManual: String,
+    pm: Boolean,
+    onHoraManualChange: (String) -> Unit,
+    onPmChange: (Boolean) -> Unit,
+    error: String?
+) {
+    val context = LocalContext.current
+    OutlinedTextField(
+        value = horaManual,
+        onValueChange = { onHoraManualChange(ajustarHoraLectura(horaManual, it)) },
+        visualTransformation = MascaraLectura(setOf(2), ':'),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        label = { Text("Hora de lectura (HH:mm) *") },
+        placeholder = { Text("07:30") },
+        trailingIcon = {
+            IconButton(onClick = {
+                val inicial = runCatching { LocalTime.parse(hora24DesdeLectura(horaManual, pm)) }.getOrNull()
+                    ?: LocalTime.now()
+                TimePickerDialog(context, { _, h, m ->
+                    val hora24 = h.toString().padStart(2, '0') + ":" + m.toString().padStart(2, '0')
+                    onHoraManualChange(horaManualDesde24(hora24))
+                    onPmChange(h >= 12)
+                }, inicial.hour, inicial.minute, false).show()
+            }) { Icon(Icons.Default.AccessTime, contentDescription = "Seleccionar hora") }
+        },
+        isError = error != null,
+        supportingText = { Text(error?.let { "Ingrese una hora válida (01-12 y minutos 00-59)" } ?: "Seleccione AM o PM") },
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !pm, onClick = { onPmChange(false) }, label = { Text("AM") }, modifier = Modifier.weight(1f))
+        FilterChip(selected = pm, onClick = { onPmChange(true) }, label = { Text("PM") }, modifier = Modifier.weight(1f))
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,7 +229,10 @@ fun RegistroDatoMeteorologicoScreen(
     var expandedPluviometro by remember { mutableStateOf(false) }
 
     var fechaLectura by remember { mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())) }
-    var horaLectura by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+    val horaInicial = remember { SimpleDateFormat("HH:mm", Locale.US).format(Date()) }
+    var horaManual by remember { mutableStateOf(horaManualDesde24(horaInicial)) }
+    var periodoPm by remember { mutableStateOf(esPmLectura(horaInicial)) }
+    val horaLectura = hora24DesdeLectura(horaManual, periodoPm)
 
     val fechaRegistro = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     val horaRegistro = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -78,18 +246,6 @@ fun RegistroDatoMeteorologicoScreen(
     var condicionesSeleccionadas by remember { mutableStateOf(setOf<String>()) }
 
     var observaciones by remember { mutableStateOf("") }
-
-    var errorVoluntario by remember { mutableStateOf<String?>(null) }
-    var errorPluviometro by remember { mutableStateOf<String?>(null) }
-    var errorFechaLectura by remember { mutableStateOf<String?>(null) }
-    var errorHoraLectura by remember { mutableStateOf<String?>(null) }
-    var errorPrecipitacion by remember { mutableStateOf<String?>(null) }
-    var errorHumedad by remember { mutableStateOf<String?>(null) }
-    var errorTempMax by remember { mutableStateOf<String?>(null) }
-    var errorTempMin by remember { mutableStateOf<String?>(null) }
-    var errorCoherenciaTemp by remember { mutableStateOf<String?>(null) }
-    var errorCondiciones by remember { mutableStateOf<String?>(null) }
-    var errorObservaciones by remember { mutableStateOf<String?>(null) }
 
     val condicionesDia = listOf(
         "Día despejado",
@@ -135,56 +291,18 @@ fun RegistroDatoMeteorologicoScreen(
         }
     }
 
-    LaunchedEffect(voluntarioSeleccionado) {
-        errorVoluntario = if (voluntarioSeleccionado == null) {
-            "Debe seleccionar un voluntario"
-        } else null
-    }
-
-    LaunchedEffect(pluviometroSeleccionado) {
-        errorPluviometro = if (pluviometroSeleccionado == null) {
-            "Debe seleccionar un pluviómetro"
-        } else null
-    }
-
-    LaunchedEffect(fechaLectura) {
-        errorFechaLectura = datoMeteorologicoViewModel.validarFechaLectura(fechaLectura)
-    }
-
-    LaunchedEffect(horaLectura) {
-        errorHoraLectura = datoMeteorologicoViewModel.validarHora(horaLectura)
-    }
-
-    LaunchedEffect(precipitacion, unidadPrecipitacion) {
-        errorPrecipitacion = datoMeteorologicoViewModel.validarPrecipitacion(precipitacion, unidadPrecipitacion)
-    }
-
-    LaunchedEffect(temperaturaMaxima) {
-        errorTempMax = datoMeteorologicoViewModel.validarTemperaturaMaxima(temperaturaMaxima)
-    }
-
-    LaunchedEffect(temperaturaMinima) {
-        errorTempMin = datoMeteorologicoViewModel.validarTemperaturaMinima(temperaturaMinima)
-    }
-
-    LaunchedEffect(temperaturaMinima, temperaturaMaxima) {
-        errorCoherenciaTemp = datoMeteorologicoViewModel.validarCoherenciaTemperaturas(
-            temperaturaMinima,
-            temperaturaMaxima
-        )
-    }
-
-    LaunchedEffect(condicionesSeleccionadas) {
-        errorCondiciones = datoMeteorologicoViewModel.validarCondicionesDia(condicionesSeleccionadas.toList())
-    }
-
-    LaunchedEffect(humedad) {
-        errorHumedad = datoMeteorologicoViewModel.validarHumedadRelativa(humedad)
-    }
-
-    LaunchedEffect(observaciones) {
-        errorObservaciones = datoMeteorologicoViewModel.validarObservaciones(observaciones)
-    }
+    // Validación sincrónica: los errores corresponden al contenido actual.
+    val errorVoluntario = if (voluntarioSeleccionado == null) "Debe seleccionar un voluntario" else null
+    val errorPluviometro = if (pluviometroSeleccionado == null) "Debe seleccionar un pluviómetro" else null
+    val errorFechaLectura = datoMeteorologicoViewModel.validarFechaLectura(fechaLectura)
+    val errorHoraLectura = datoMeteorologicoViewModel.validarHora(horaLectura)
+    val errorPrecipitacion = datoMeteorologicoViewModel.validarPrecipitacion(precipitacion, unidadPrecipitacion)
+    val errorTempMax = datoMeteorologicoViewModel.validarTemperaturaMaxima(temperaturaMaxima)
+    val errorTempMin = datoMeteorologicoViewModel.validarTemperaturaMinima(temperaturaMinima)
+    val errorCoherenciaTemp = datoMeteorologicoViewModel.validarCoherenciaTemperaturas(temperaturaMinima, temperaturaMaxima)
+    val errorCondiciones = datoMeteorologicoViewModel.validarCondicionesDia(condicionesSeleccionadas.toList())
+    val errorHumedad = datoMeteorologicoViewModel.validarHumedadRelativa(humedad)
+    val errorObservaciones = datoMeteorologicoViewModel.validarObservaciones(observaciones)
 
     val hayErrores = errorVoluntario != null ||
             errorPluviometro != null ||
@@ -391,43 +509,8 @@ fun RegistroDatoMeteorologicoScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    OutlinedTextField(
-                        value = fechaLectura,
-                        onValueChange = { fechaLectura = it },
-                        label = { Text("Fecha de lectura (yyyy-MM-dd) *") },
-                        placeholder = { Text("2025-10-31") },
-                        leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
-                        isError = errorFechaLectura != null,
-                        supportingText = {
-                            if (errorFechaLectura != null) {
-                                Text(
-                                    text = errorFechaLectura!!,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else {
-                                Text("Se permite ±7 días desde hoy")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = horaLectura,
-                        onValueChange = { horaLectura = it },
-                        label = { Text("Hora de lectura (HH:mm) *") },
-                        placeholder = { Text("14:30") },
-                        leadingIcon = { Icon(Icons.Default.AccessTime, contentDescription = null) },
-                        isError = errorHoraLectura != null,
-                        supportingText = {
-                            if (errorHoraLectura != null) {
-                                Text(
-                                    text = errorHoraLectura!!,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    CampoFechaLectura(fechaLectura, { fechaLectura = it }, errorFechaLectura)
+                    CampoHoraLectura(horaManual, periodoPm, { horaManual = it }, { periodoPm = it }, errorHoraLectura)
                 }
             }
 
@@ -513,7 +596,6 @@ fun RegistroDatoMeteorologicoScreen(
                                     onClick = {
                                         unidadPrecipitacion = "mm"
                                         precipitacion = ""
-                                        errorPrecipitacion = null
                                     },
                                     label = { Text("mm") },
                                     modifier = Modifier.weight(1f)
@@ -523,7 +605,6 @@ fun RegistroDatoMeteorologicoScreen(
                                     onClick = {
                                         unidadPrecipitacion = "pulgadas"
                                         precipitacion = ""
-                                        errorPrecipitacion = null
                                     },
                                     label = { Text("pulgadas") },
                                     modifier = Modifier.weight(1f)
@@ -550,7 +631,7 @@ fun RegistroDatoMeteorologicoScreen(
                                     text = errorPrecipitacion!!,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                                unidadPrecipitacion == "pulgadas" && precipitacion.isNotBlank() && precipitacion.toDoubleOrNull() != null -> {
+                                unidadPrecipitacion == "pulgadas" && precipitacion.toDoubleOrNull()?.isFinite() == true -> {
                                     val enMm = datoMeteorologicoViewModel.pulgadasAMilimetros(precipitacion.toDouble())
                                     Text(String.format(Locale.US, "≈ %.2f mm", enMm))
                                 }
@@ -569,7 +650,7 @@ fun RegistroDatoMeteorologicoScreen(
                                 temperaturaMaxima = it.filter { char -> char.isDigit() || char == '.' || char == '-' }
                             }
                         },
-                        label = { Text("Temperatura máxima (°C) - Opcional") },
+                        label = { Text("Temperatura máxima (°C) - opcional") },
                         placeholder = { Text("30.5") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = errorTempMax != null,
@@ -594,7 +675,7 @@ fun RegistroDatoMeteorologicoScreen(
                                 temperaturaMinima = it.filter { char -> char.isDigit() || char == '.' || char == '-' }
                             }
                         },
-                        label = { Text("Temperatura mínima (°C) - Opcional") },
+                        label = { Text("Temperatura mínima (°C) - opcional") },
                         placeholder = { Text("18.0") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = errorTempMin != null || errorCoherenciaTemp != null,
@@ -624,7 +705,7 @@ fun RegistroDatoMeteorologicoScreen(
                                 humedad = it.filter { char -> char.isDigit() || char == '.' }
                             }
                         },
-                        label = { Text("Humedad relativa (%) - Opcional") },
+                        label = { Text("Humedad relativa (%) - opcional") },
                         placeholder = { Text("75.0") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = errorHumedad != null,
@@ -770,7 +851,14 @@ fun RegistroDatoMeteorologicoScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            val precipitacionRaw = precipitacion.toDoubleOrNull() ?: 0.0
+                            if (hayErrores || isLoading) {
+                                snackbarHostState.showSnackbar("Corrija los errores antes de guardar")
+                                return@launch
+                            }
+                            val precipitacionRaw = precipitacion.toDoubleOrNull() ?: run {
+                                snackbarHostState.showSnackbar("Ingrese una precipitación válida")
+                                return@launch
+                            }
                             val precipitacionDouble = if (unidadPrecipitacion == "pulgadas") {
                                 datoMeteorologicoViewModel.pulgadasAMilimetros(precipitacionRaw)
                             } else {
@@ -834,7 +922,9 @@ fun RegistroDatoMeteorologicoScreen(
                         } else null
                         pluviometroSeleccionado = null
                         fechaLectura = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                        horaLectura = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                        val horaActual = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+                        horaManual = horaManualDesde24(horaActual)
+                        periodoPm = esPmLectura(horaActual)
                         precipitacion = ""
                         unidadPrecipitacion = "mm"
                         humedad = ""

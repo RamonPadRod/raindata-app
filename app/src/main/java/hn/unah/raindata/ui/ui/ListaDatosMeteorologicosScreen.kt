@@ -572,7 +572,7 @@ fun DatoMeteorologicoCard(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Column {
                                     Text(
-                                        text = "Temp. máx",
+                                        text = "Temp. máx.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -605,7 +605,7 @@ fun DatoMeteorologicoCard(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Column {
                                     Text(
-                                        text = "Temp. mín",
+                                        text = "Temp. mín.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -627,7 +627,7 @@ fun DatoMeteorologicoCard(
                     if (dato.humedad_relativa != null) {
                         SuggestionChip(
                             onClick = onVerDetalles,
-                            label = { Text("Hum. ${dato.humedad_relativa} %") }
+                            label = { Text("Humedad: ${dato.humedad_relativa} %") }
                         )
                     }
                 }
